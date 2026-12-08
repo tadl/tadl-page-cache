@@ -16,10 +16,12 @@ Install and activate [TADL Site Versions](https://wordpress.tools.tadl.org/plugi
    define( 'TADL_PAGE_CACHE_DIR', '/var/cache/example-wordpress' );
    ```
 
-3. Open **Settings → TADL Page Cache**. Enter one exact public URL path per line, such as `/` or `/about/`. Match the canonical trailing slash. Leave out pages that vary by visitor, have forms other than an ordinary GET search, or need to show schedule and feed changes immediately.
+3. Open **Settings → TADL Page Cache**. Search for a published WordPress page and add it from the results, or use **Add homepage**. For other public routes, add an exact URL path such as `/events/`, including its canonical trailing slash. Leave out pages that vary by visitor, have forms other than an ordinary GET search, or need to show schedule and feed changes immediately.
 4. Leave the lifetime at 120 seconds for an initial trial, then choose **Enable page cache**. WordPress must be able to write `wp-content/advanced-cache.php`. If another plugin already owns that drop-in, disable its page cache and follow its removal instructions first.
 
 Use the site's canonical host and scheme. The cache bypasses requests with cookies, authentication, query strings, explicit revalidation, and proxy rewrite or forwarding headers. Responses with private cache headers, cookies, unexpected headers, or a detected form token stay dynamic. Verify public pages with the theme and plugins that will serve them.
+
+To change the selection, add more pages or remove individual paths under **Settings → TADL Page Cache**, then choose **Save changes**. Existing paths carry forward when you update the plugin.
 
 ## Check a page
 

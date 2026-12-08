@@ -3,6 +3,8 @@
 namespace TADL\PageCache;
 
 require_once __DIR__ . '/contents.php';
+require_once __DIR__ . '/page-picker.php';
+require_once __DIR__ . '/page-search.php';
 require_once __DIR__ . '/tester-admin.php';
 
 const SETTINGS_SLUG = 'tadl-page-cache';
@@ -261,10 +263,9 @@ function settings_page(): void {
 			<?php wp_nonce_field( 'tadl_page_cache' ); ?>
 			<table class="form-table" role="presentation">
 				<tr>
-					<th scope="row"><label for="tadl-page-cache-paths"><?php esc_html_e( 'Public paths', 'tadl-page-cache' ); ?></label></th>
+					<th scope="row"><?php esc_html_e( 'Public paths', 'tadl-page-cache' ); ?></th>
 					<td>
-						<textarea name="paths" rows="8" class="large-text code" id="tadl-page-cache-paths" aria-describedby="tadl-page-cache-paths-help"><?php echo esc_textarea( implode( "\n", $state['paths'] ?? array( $default ) ) ); ?></textarea>
-						<p class="description" id="tadl-page-cache-paths-help"><?php esc_html_e( 'Enter one exact URL path per line. Only include pages that show the same content to all signed-out visitors. Use the canonical trailing slash.', 'tadl-page-cache' ); ?></p>
+						<?php render_page_picker( $state['paths'] ?? array( $default ), $default ); ?>
 					</td>
 				</tr>
 				<tr>
