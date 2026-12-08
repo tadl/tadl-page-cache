@@ -2,7 +2,7 @@
 /**
  * Plugin Name:       TADL Page Cache
  * Description:       Serve selected public pages from a bounded disk cache.
- * Version:           0.1.3
+ * Version:           0.1.4
  * Requires at least: 6.5
  * Requires PHP:      7.4
  * Requires Plugins:  tadl-site-versions
@@ -45,7 +45,12 @@ add_action( 'deleted_post', static function ( $post_id, $post ): void {
 }, 10, 2 );
 foreach ( array( 'added_post_meta', 'updated_post_meta', 'deleted_post_meta' ) as $action ) {
 	add_action( $action, static function ( $meta_id, $post_id, $key ): void {
-		if ( ! in_array( $key, array( '_edit_lock', '_edit_last' ), true ) && 'publish' === get_post_status( $post_id ) ) {
+		// Avada writes view counts while rendering public pages.
+		$ignored_keys = array(
+			'_edit_lock', '_edit_last',
+			'avada_post_views_count', 'avada_today_post_views_count', 'avada_post_views_count_today_date',
+		);
+		if ( ! in_array( $key, $ignored_keys, true ) && 'publish' === get_post_status( $post_id ) ) {
 			\TADL\PageCache\purge();
 		}
 	}, 10, 3 );

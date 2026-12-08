@@ -2,7 +2,7 @@
 Requires at least: 6.5
 Requires PHP: 7.4
 Tested up to: 7.2
-Stable tag: 0.1.3
+Stable tag: 0.1.4
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -13,6 +13,9 @@ Serve selected public pages from a bounded disk cache.
 For setup and instructions, visit https://wordpress.tools.tadl.org/plugins/tadl-page-cache.
 
 == Changelog ==
+
+= 0.1.4 =
+* Keep Avada's automatic view-count updates from clearing the cache during each public render.
 
 = 0.1.3 =
 * Preserve The Events Calendar REST API discovery headers on cached public pages.
