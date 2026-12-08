@@ -110,6 +110,10 @@ function replayable_headers( array $headers, bool $require_html = true, bool $ph
 				}
 				break;
 			case 'link':
+			// The Events Calendar publishes REST API discovery headers on public HTML.
+			case 'x-tec-api-version':
+			case 'x-tec-api-root':
+			case 'x-tec-api-origin':
 			case 'x-pingback':
 			case 'x-robots-tag':
 			case 'x-frame-options':

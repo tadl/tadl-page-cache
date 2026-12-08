@@ -86,6 +86,13 @@ try {
 	}
 	$public_headers = array_merge( $html, array( 'Vary: Accept-Encoding', 'X-Frame-Options: SAMEORIGIN' ) );
 	check( $public_headers === replayable_headers( $public_headers ), 'Compatible variants and security headers should be retained.' );
+	$calendar_headers = array_merge( $public_headers, array(
+		'X-TEC-API-VERSION: v1',
+		'X-TEC-API-ROOT: https://example.org/wp-json/tribe/events/v1/',
+		'X-TEC-API-ORIGIN: https://example.org',
+	) );
+	check( $calendar_headers === replayable_headers( $calendar_headers ), 'The Events Calendar discovery headers should be retained.' );
+	check( null === replayable_headers( array_merge( $calendar_headers, array( 'Vary: Origin' ) ) ), 'Origin-specific responses must bypass the cache.' );
 	check( $public_headers === replayable_headers( array_merge( $public_headers, array( 'Content-Encoding: gzip' ) ), true, true ), 'PHP compression must not prevent storing decoded HTML.' );
 	check( eligible_html( '<!DOCTYPE html><form role="search" method="get" action="/"></form>' ), 'Ordinary GET site search is allowed.' );
 	check( eligible_html( '<!DOCTYPE html><style>input[type=password]{font:inherit}</style><p>Public page</p>' ), 'Theme CSS for password inputs must not block public pages.' );

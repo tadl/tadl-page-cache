@@ -2,7 +2,7 @@
 /**
  * Plugin Name:       TADL Page Cache
  * Description:       Serve selected public pages from a bounded disk cache.
- * Version:           0.1.2
+ * Version:           0.1.3
  * Requires at least: 6.5
  * Requires PHP:      7.4
  * Requires Plugins:  tadl-site-versions
