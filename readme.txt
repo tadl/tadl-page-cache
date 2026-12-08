@@ -2,7 +2,7 @@
 Requires at least: 6.5
 Requires PHP: 7.4
 Tested up to: 7.2
-Stable tag: 0.1.1
+Stable tag: 0.1.2
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -13,6 +13,10 @@ Serve selected public pages from a bounded disk cache.
 For setup and instructions, visit https://wordpress.tools.tadl.org/plugins/tadl-page-cache.
 
 == Changelog ==
+
+= 0.1.2 =
+* Add a Clear Page Cache button to the admin toolbar.
+* Cache anonymous requests when Apache passes an empty authorization variable. Requests with authorization credentials still bypass the cache.
 
 = 0.1.1 =
 * Allow public pages with password-field CSS in their theme styles. Password inputs still bypass the cache.

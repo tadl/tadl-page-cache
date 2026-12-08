@@ -4,6 +4,10 @@ namespace TADL\PageCache;
 
 const SETTINGS_SLUG = 'tadl-page-cache';
 
+add_action( 'admin_bar_menu', __NAMESPACE__ . '\\add_toolbar_button', 90 );
+add_action( 'admin_enqueue_scripts', __NAMESPACE__ . '\\enqueue_toolbar_styles' );
+add_action( 'wp_enqueue_scripts', __NAMESPACE__ . '\\enqueue_toolbar_styles' );
+
 function drop_in_path(): string {
 	return WP_CONTENT_DIR . '/advanced-cache.php';
 }
@@ -119,6 +123,106 @@ function enable( array $state ): bool {
 	} );
 }
 
+function toolbar_available(): bool {
+	if ( ! is_admin_bar_showing() || ! current_user_can( 'manage_options' ) || ! WP_CACHE || is_multisite() ||
+		( defined( 'TADL_PAGE_CACHE_DISABLED' ) && TADL_PAGE_CACHE_DISABLED ) || ! owns_drop_in() ) {
+		return false;
+	}
+	$directory = cache_directory();
+	return null !== $directory && null !== read_state( $directory );
+}
+
+function add_toolbar_button( \WP_Admin_Bar $toolbar ): void {
+	if ( ! toolbar_available() ) {
+		return;
+	}
+	$status = isset( $_GET['tadl_page_cache_status'] ) && is_string( $_GET['tadl_page_cache_status'] ) ? wp_unslash( $_GET['tadl_page_cache_status'] ) : '';
+	$messages = array(
+		'purged' => __( 'Page cache cleared.', 'tadl-page-cache' ),
+		'error'  => __( 'Page cache could not be cleared.', 'tadl-page-cache' ),
+	);
+	$icons = array( 'purged' => 'dashicons-yes-alt', 'error' => 'dashicons-warning' );
+	ob_start();
+	?>
+	<form class="tadl-page-cache-toolbar" method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>">
+		<input type="hidden" name="action" value="tadl_page_cache">
+		<input type="hidden" name="operation" value="toolbar_purge">
+		<?php wp_nonce_field( 'tadl_page_cache' ); ?>
+		<button type="submit">
+			<span class="dashicons <?php echo esc_attr( $icons[ $status ] ?? 'dashicons-update' ); ?>" aria-hidden="true"></span>
+			<span class="tadl-page-cache-toolbar-label"><?php esc_html_e( 'Clear Page Cache', 'tadl-page-cache' ); ?></span>
+		</button>
+		<?php if ( isset( $messages[ $status ] ) ) : ?>
+			<span class="tadl-page-cache-toolbar-status" role="status"><?php echo esc_html( $messages[ $status ] ); ?></span>
+		<?php endif; ?>
+	</form>
+	<?php
+	$toolbar->add_node( array(
+		'id'    => 'tadl-clear-page-cache',
+		'title' => ob_get_clean(),
+		'meta'  => array( 'tabindex' => -1 ),
+	) );
+}
+
+function enqueue_toolbar_styles(): void {
+	if ( ! toolbar_available() ) {
+		return;
+	}
+	wp_add_inline_style( 'admin-bar', <<<'CSS'
+#wpadminbar #wp-admin-bar-tadl-clear-page-cache > .ab-item {
+	padding: 0;
+}
+#wpadminbar .tadl-page-cache-toolbar,
+#wpadminbar .tadl-page-cache-toolbar button {
+	display: flex;
+	align-items: center;
+	height: 100%;
+	margin: 0;
+}
+#wpadminbar .tadl-page-cache-toolbar button {
+	gap: 4px;
+	padding: 0 8px;
+	border: 0;
+	background: transparent;
+	box-shadow: none;
+	color: inherit;
+	cursor: pointer;
+}
+#wpadminbar .tadl-page-cache-toolbar button:focus-visible {
+	outline: 2px solid currentColor;
+	outline-offset: -2px;
+}
+#wpadminbar .tadl-page-cache-toolbar .dashicons {
+	width: 20px;
+	height: 20px;
+	font: 20px/1 dashicons;
+}
+#wpadminbar .tadl-page-cache-toolbar-status {
+	padding-inline-end: 8px;
+	white-space: nowrap;
+}
+@media screen and (max-width: 782px) {
+	#wpadminbar li#wp-admin-bar-tadl-clear-page-cache {
+		display: block;
+	}
+	#wpadminbar .tadl-page-cache-toolbar button {
+		justify-content: center;
+		min-width: 44px;
+	}
+	#wpadminbar .tadl-page-cache-toolbar-label,
+	#wpadminbar .tadl-page-cache-toolbar-status {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		padding: 0;
+		overflow: hidden;
+		clip-path: inset(50%);
+	}
+}
+CSS
+	);
+}
+
 function settings_page(): void {
 	if ( ! current_user_can( 'manage_options' ) ) {
 		return;
@@ -195,12 +299,18 @@ function handle_settings(): void {
 				$notice = 'saved';
 			}
 			break;
+		case 'toolbar_purge':
 		case 'purge':
 			$notice = purge() ? 'purged' : 'error';
 			break;
 		case 'disable':
 			$notice = disable() ? 'off' : 'error';
 			break;
+	}
+	$referer = 'toolbar_purge' === $operation ? wp_get_referer() : false;
+	if ( $referer ) {
+		wp_safe_redirect( add_query_arg( 'tadl_page_cache_status', $notice, $referer ), 303 );
+		exit;
 	}
 	wp_safe_redirect( add_query_arg( array( 'page' => SETTINGS_SLUG, 'cache_status' => $notice ), admin_url( 'options-general.php' ) ) );
 	exit;

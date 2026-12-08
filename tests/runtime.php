@@ -51,6 +51,10 @@ try {
 	} ), 'The initial generation should be written.' );
 	$request = request_to_cache();
 	check( 0 === $request['slot'], 'Only the matching configured slot should be selected.' );
+	$_SERVER = array_replace( $server, array( 'HTTP_AUTHORIZATION' => '', 'REDIRECT_HTTP_AUTHORIZATION' => '' ) );
+	check( 0 === request_to_cache()['slot'], 'Empty Apache Authorization variables must allow anonymous caching.' );
+	$_SERVER['REDIRECT_HTTP_AUTHORIZATION'] = 'Bearer synthetic-test-value';
+	check( null === request_to_cache(), 'Forwarded credentials must bypass the cache.' );
 
 	foreach ( array(
 		'REQUEST_METHOD'       => 'POST',

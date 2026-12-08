@@ -46,8 +46,12 @@ function public_path( string $path ): bool {
 }
 
 function has_private_request_headers( array $server ): bool {
+	// WordPress's Apache rewrite can create these variables even when the request supplied no credentials.
+	if ( '' !== ( $server['HTTP_AUTHORIZATION'] ?? '' ) || '' !== ( $server['REDIRECT_HTTP_AUTHORIZATION'] ?? '' ) ) {
+		return true;
+	}
 	foreach ( array(
-		'HTTP_AUTHORIZATION', 'REDIRECT_HTTP_AUTHORIZATION', 'PHP_AUTH_USER', 'PHP_AUTH_PW',
+		'PHP_AUTH_USER', 'PHP_AUTH_PW',
 		'PHP_AUTH_DIGEST', 'AUTH_TYPE', 'REMOTE_USER', 'REDIRECT_REMOTE_USER', 'HTTP_X_WP_NONCE', 'HTTP_X_REQUESTED_WITH',
 		'HTTP_RANGE', 'HTTP_IF_MATCH', 'HTTP_IF_NONE_MATCH', 'HTTP_IF_MODIFIED_SINCE',
 		'HTTP_IF_UNMODIFIED_SINCE', 'HTTP_IF_RANGE', 'HTTP_X_HTTP_METHOD_OVERRIDE',
