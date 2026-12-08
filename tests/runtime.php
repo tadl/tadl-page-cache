@@ -1,10 +1,14 @@
 <?php
 
+use function TADL\PageCache\begin_probe;
+use function TADL\PageCache\bootstrap_cache;
 use function TADL\PageCache\cache_directory;
 use function TADL\PageCache\eligible_html;
+use function TADL\PageCache\end_probe;
 use function TADL\PageCache\entry_path;
 use function TADL\PageCache\lock_cache;
 use function TADL\PageCache\purge;
+use function TADL\PageCache\read_probe_result;
 use function TADL\PageCache\read_state;
 use function TADL\PageCache\replayable_headers;
 use function TADL\PageCache\request_to_cache;
@@ -56,6 +60,15 @@ try {
 	$_SERVER['REDIRECT_HTTP_AUTHORIZATION'] = 'Bearer synthetic-test-value';
 	check( null === request_to_cache(), 'Forwarded credentials must bypass the cache.' );
 
+	$token = begin_probe( $directory, 'https://example.org', '/books/' );
+	check( is_string( $token ), 'A tester ticket should be written.' );
+	check( null === bootstrap_cache(), 'The non-test request still bypasses the cache.' );
+	check( null === read_probe_result( $directory, $token ), 'Normal traffic must not produce diagnostics.' );
+	$_SERVER['HTTP_X_TADL_PAGE_CACHE_PROBE'] = $token;
+	check( null === bootstrap_cache(), 'A tester ticket does not override bypass checks.' );
+	check( array( 'code' => 'request_header', 'detail' => 'authorization' ) === read_probe_result( $directory, $token ), 'Report the header name, never the credential.' );
+	end_probe( $directory, $token );
+
 	foreach ( array(
 		'REQUEST_METHOD'       => 'POST',
 		'REQUEST_URI'          => '/books',
@@ -93,17 +106,19 @@ try {
 	) );
 	check( $calendar_headers === replayable_headers( $calendar_headers ), 'The Events Calendar discovery headers should be retained.' );
 	check( null === replayable_headers( array_merge( $calendar_headers, array( 'Vary: Origin' ) ) ), 'Origin-specific responses must bypass the cache.' );
+	check( null === replayable_headers( array_merge( $calendar_headers, array( 'X-Example-Unsafe: synthetic-test-value' ) ), true, false, $reason ), 'Unexpected headers must bypass the cache.' );
+	check( array( 'code' => 'response_header', 'detail' => 'x-example-unsafe' ) === $reason, 'Report an unexpected header by name only.' );
 	check( $public_headers === replayable_headers( array_merge( $public_headers, array( 'Content-Encoding: gzip' ) ), true, true ), 'PHP compression must not prevent storing decoded HTML.' );
 	check( eligible_html( '<!DOCTYPE html><form role="search" method="get" action="/"></form>' ), 'Ordinary GET site search is allowed.' );
 	check( eligible_html( '<!DOCTYPE html><style>input[type=password]{font:inherit}</style><p>Public page</p>' ), 'Theme CSS for password inputs must not block public pages.' );
 	check( ! eligible_html( '<!DOCTYPE html><input name="secret" type=password>' ), 'Password input markup must bypass caching.' );
-	check( ! eligible_html( '<!DOCTYPE html><form method="post" action="/"></form>' ), 'POST forms must bypass caching.' );
-	check( ! eligible_html( '<!DOCTYPE html><script>window.value={"nonce":"example"};</script>' ), 'Rendered nonce values must bypass caching.' );
+	check( ! eligible_html( '<!DOCTYPE html><form method="post" action="/"></form>', $reason ) && 'page_form' === $reason['code'], 'Report that a POST form prevents caching.' );
+	check( ! eligible_html( '<!DOCTYPE html><script>window.value={"nonce":"example"};</script>', $reason ) && array( 'code' => 'page_token' ) === $reason, 'Report that a security token is present without retaining its value.' );
 	check( ! eligible_html( '{"value":"json"}' ), 'Non-HTML bodies must bypass caching.' );
 
 	$body = '<!doctype html><title>Library</title>';
 	$file = entry_path( $directory, $request['slot'] );
-	write_entry( $request, $html, $body );
+	check( 'stored' === write_entry( $request, $html, $body ), 'A successful write should report that the page was stored.' );
 	$original = file_get_contents( $file );
 	check( false !== strpos( $original, $body ), 'Rendered HTML should be stored as data.' );
 	check( purge(), 'Purging should rotate the cache generation.' );
@@ -111,12 +126,12 @@ try {
 	$updated = request_to_cache();
 	write_entry( $updated, $html, $body . 'updated' );
 	$latest = file_get_contents( $file );
-	write_entry( $request, $html, $body . 'stale' );
+	check( 'invalidated' === write_entry( $request, $html, $body . 'stale' ), 'A write from before a purge should report invalidation.' );
 	check( $latest === file_get_contents( $file ), 'A render from before a purge must never replace a current entry.' );
 	check( null !== request_to_cache(), 'The cache should remain enabled after a successful purge.' );
 } finally {
 	if ( is_string( $directory ?? null ) ) {
-		foreach ( array( '.lock', 'settings.json', '0.cache' ) as $file ) {
+		foreach ( array( '.lock', '.cache-test.json', 'settings.json', '0.cache' ) as $file ) {
 			if ( is_file( $directory . '/' . $file ) ) {
 				unlink( $directory . '/' . $file );
 			}

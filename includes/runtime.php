@@ -3,33 +3,35 @@
 namespace TADL\PageCache;
 
 require_once __DIR__ . '/store.php';
+require_once __DIR__ . '/entry-metadata.php';
+require_once __DIR__ . '/probe.php';
 
 /** Return a cacheable request only when its path and origin match the saved settings. */
-function request_to_cache(): ?array {
-	if ( ( defined( 'TADL_PAGE_CACHE_DISABLED' ) && TADL_PAGE_CACHE_DISABLED ) ||
-		( defined( 'DONOTCACHEPAGE' ) && DONOTCACHEPAGE ) ||
-		is_multisite() ||
-		( WP_DEBUG && WP_DEBUG_DISPLAY ) ||
-		( $_SERVER['REQUEST_METHOD'] ?? '' ) !== 'GET' || ( $_SERVER['QUERY_STRING'] ?? '' ) !== '' ||
-		( $_SERVER['HTTP_COOKIE'] ?? '' ) !== '' || ! empty( $_COOKIE ) ||
-		headers_sent() || has_private_request_headers( $_SERVER ) ) {
+function request_to_cache( ?array &$reason = null ): ?array {
+	$reason = request_bypass_reason();
+	if ( null !== $reason ) {
 		return null;
 	}
 
 	$path = $_SERVER['REQUEST_URI'] ?? '';
 	if ( ! public_path( $path ) ) {
+		$reason = array( 'code' => 'path' );
 		return null;
 	}
 	$directory = cache_directory();
 	$state     = null === $directory ? null : read_state( $directory );
 	if ( null === $state ) {
+		$reason = array( 'code' => 'not_configured' );
 		return null;
 	}
 
-	$secure = isset( $_SERVER['HTTPS'] ) ? in_array( strtolower( (string) $_SERVER['HTTPS'] ), array( 'on', '1' ), true ) : ( 443 === (int) ( $_SERVER['SERVER_PORT'] ?? 0 ) );
-	$origin = ( $secure ? 'https://' : 'http://' ) . strtolower( $_SERVER['HTTP_HOST'] ?? '' );
-	$slot   = array_search( $path, $state['paths'], true );
-	if ( $state['origin'] !== $origin || ! is_int( $slot ) || $slot < 0 || $slot >= MAX_PATHS ) {
+	if ( $state['origin'] !== request_origin() ) {
+		$reason = array( 'code' => 'origin' );
+		return null;
+	}
+	$slot = array_search( $path, $state['paths'], true );
+	if ( ! is_int( $slot ) || $slot < 0 || $slot >= MAX_PATHS ) {
+		$reason = array( 'code' => 'not_selected' );
 		return null;
 	}
 	return array(
@@ -41,13 +43,43 @@ function request_to_cache(): ?array {
 	);
 }
 
+function request_bypass_reason(): ?array {
+	if ( defined( 'TADL_PAGE_CACHE_DISABLED' ) && TADL_PAGE_CACHE_DISABLED ) {
+		return array( 'code' => 'disabled' );
+	}
+	if ( defined( 'DONOTCACHEPAGE' ) && DONOTCACHEPAGE ) {
+		return array( 'code' => 'do_not_cache' );
+	}
+	if ( is_multisite() ) {
+		return array( 'code' => 'multisite' );
+	}
+	if ( WP_DEBUG && WP_DEBUG_DISPLAY ) {
+		return array( 'code' => 'debug_output' );
+	}
+	if ( ( $_SERVER['REQUEST_METHOD'] ?? '' ) !== 'GET' ) {
+		return array( 'code' => 'method' );
+	}
+	if ( ( $_SERVER['QUERY_STRING'] ?? '' ) !== '' ) {
+		return array( 'code' => 'query' );
+	}
+	if ( ( $_SERVER['HTTP_COOKIE'] ?? '' ) !== '' || ! empty( $_COOKIE ) ) {
+		return array( 'code' => 'cookie' );
+	}
+	if ( headers_sent() ) {
+		return array( 'code' => 'headers_sent' );
+	}
+	return has_private_request_headers( $_SERVER, $header ) ? array( 'code' => 'request_header', 'detail' => $header ) : null;
+}
+
 function public_path( string $path ): bool {
 	return valid_path( $path ) && ! preg_match( '~(?:^|/)(?:wp-admin|wp-json|wp-content|wp-includes|feed)(?:/|$)~i', $path );
 }
 
-function has_private_request_headers( array $server ): bool {
+function has_private_request_headers( array $server, ?string &$name = null ): bool {
+	$name = null;
 	// WordPress's Apache rewrite can create these variables even when the request supplied no credentials.
 	if ( '' !== ( $server['HTTP_AUTHORIZATION'] ?? '' ) || '' !== ( $server['REDIRECT_HTTP_AUTHORIZATION'] ?? '' ) ) {
+		$name = 'authorization';
 		return true;
 	}
 	foreach ( array(
@@ -59,54 +91,71 @@ function has_private_request_headers( array $server ): bool {
 		'HTTP_FORWARDED', 'HTTP_X_FORWARDED_HOST', 'HTTP_X_FORWARDED_PREFIX', 'HTTP_X_FORWARDED_PROTO',
 	) as $header ) {
 		if ( isset( $server[ $header ] ) ) {
+			$name = 0 === strpos( $header, 'HTTP_' ) ? strtolower( str_replace( '_', '-', substr( $header, 5 ) ) ) : 'authorization';
 			return true;
 		}
 	}
-	if ( preg_match( '/\b(?:no-cache|no-store|max-age\s*=\s*0)\b/i', ( $server['HTTP_CACHE_CONTROL'] ?? '' ) . ',' . ( $server['HTTP_PRAGMA'] ?? '' ) ) ) {
+	foreach ( array( 'HTTP_CACHE_CONTROL' => 'cache-control', 'HTTP_PRAGMA' => 'pragma' ) as $header => $field ) {
+		if ( preg_match( '/\b(?:no-cache|no-store|max-age\s*=\s*0)\b/i', $server[ $header ] ?? '' ) ) {
+			$name = $field;
+			return true;
+		}
+	}
+	if ( isset( $server['CONTENT_LENGTH'] ) && (int) $server['CONTENT_LENGTH'] > 0 ) {
+		$name = 'content-length';
 		return true;
 	}
-	if ( ( isset( $server['CONTENT_LENGTH'] ) && (int) $server['CONTENT_LENGTH'] > 0 ) || isset( $server['HTTP_TRANSFER_ENCODING'] ) ) {
+	if ( isset( $server['HTTP_TRANSFER_ENCODING'] ) ) {
+		$name = 'transfer-encoding';
 		return true;
 	}
-	return isset( $server['HTTP_ACCEPT'] ) && ! preg_match( '~(?:^|,)\s*(?:text/html|\*/\*)(?=\s*(?:;|,|$))~i', $server['HTTP_ACCEPT'] );
+	if ( isset( $server['HTTP_ACCEPT'] ) && ! preg_match( '~(?:^|,)\s*(?:text/html|\*/\*)(?=\s*(?:;|,|$))~i', $server['HTTP_ACCEPT'] ) ) {
+		$name = 'accept';
+		return true;
+	}
+	return false;
 }
 
 /** Keep complete known headers and decline responses carrying unsafe or unknown metadata. */
-function replayable_headers( array $headers, bool $require_html = true, bool $php_compresses_body = false ): ?array {
+function replayable_headers( array $headers, bool $require_html = true, bool $php_compresses_body = false, ?array &$reason = null ): ?array {
+	$reason  = null;
 	$replay  = array();
 	$is_html = false;
 	foreach ( $headers as $header ) {
 		if ( ! is_string( $header ) || false === strpos( $header, ':' ) || preg_match( '/[\x00-\x1f\x7f]/', $header ) ) {
+			$reason = array( 'code' => 'response_header' );
 			return null;
 		}
 		list( $name, $value ) = array_map( 'trim', explode( ':', $header, 2 ) );
-		switch ( strtolower( $name ) ) {
+		$field = strtolower( $name );
+		switch ( $field ) {
 			case 'content-type':
 				if ( $is_html || ! preg_match( '~\Atext/html(?:\s*;|\z)~i', $value ) ) {
+					$reason = array( 'code' => 'response_content_type' );
 					return null;
 				}
 				$is_html = true;
 				break;
 			case 'cache-control':
 				if ( 'public' !== strtolower( $value ) ) {
-					return null;
+					return reject_response_header( $field, $reason );
 				}
 				continue 2;
 			case 'vary':
 				if ( 'accept-encoding' !== strtolower( $value ) ) {
-					return null;
+					return reject_response_header( $field, $reason );
 				}
 				break;
 			case 'content-encoding':
 				if ( ! $php_compresses_body || ! in_array( strtolower( $value ), array( 'gzip', 'deflate' ), true ) ) {
-					return null;
+					return reject_response_header( $field, $reason );
 				}
 				// PHP applies its compression handler again when serving a hit.
 				continue 2;
 			case 'content-security-policy':
 			case 'content-security-policy-report-only':
 				if ( false !== stripos( $value, 'nonce-' ) ) {
-					return null;
+					return reject_response_header( $field, $reason );
 				}
 				break;
 			case 'link':
@@ -129,11 +178,24 @@ function replayable_headers( array $headers, bool $require_html = true, bool $ph
 			case 'x-tadl-page-cache':
 				continue 2;
 			default:
-				return null;
+				return reject_response_header( $field, $reason );
 		}
 		$replay[] = $name . ': ' . $value;
 	}
-	return ! $require_html || $is_html ? $replay : null;
+	if ( $require_html && ! $is_html ) {
+		$reason = array( 'code' => 'response_content_type' );
+		return null;
+	}
+	return $replay;
+}
+
+/** Report only the field name; response values can carry private information. */
+function reject_response_header( string $field, ?array &$reason ): ?array {
+	$reason = array( 'code' => 'response_header' );
+	if ( preg_match( '/\A[a-z0-9-]{1,64}\z/', $field ) ) {
+		$reason['detail'] = $field;
+	}
+	return null;
 }
 
 function serve_entry( array $request ): bool {
@@ -145,13 +207,8 @@ function serve_entry( array $request ): bool {
 		return false;
 	}
 	try {
-		$line     = fgets( $stream, MAX_METADATA + 1 );
-		$metadata = is_string( $line ) ? json_decode( $line, true, 8 ) : null;
-		$stat     = fstat( $stream );
-		if ( ! is_array( $metadata ) || ! isset( $metadata['generation'], $metadata['expires'], $metadata['bytes'], $metadata['headers'] ) ||
-			$request['generation'] !== $metadata['generation'] || ! is_int( $metadata['expires'] ) || $metadata['expires'] <= time() ||
-			! is_int( $metadata['bytes'] ) || $metadata['bytes'] < 1 || $metadata['bytes'] > MAX_BODY ||
-			! is_array( $metadata['headers'] ) || false === $stat || $stat['size'] !== strlen( $line ) + $metadata['bytes'] ) {
+		$metadata = read_entry_metadata( $stream );
+		if ( null === $metadata || $request['generation'] !== $metadata['generation'] || $metadata['expires'] <= time() ) {
 			return false;
 		}
 		$headers = replayable_headers( $metadata['headers'] );
@@ -173,60 +230,129 @@ function serve_entry( array $request ): bool {
 	}
 }
 
-function eligible_html( string $body ): bool {
-	if ( 1 !== preg_match( '/\A\s*<!doctype\s+html\b/i', $body ) ||
-		preg_match( '/(?:_wpnonce|_ajax_nonce|csrf[_-]?token|\bnonce(?:-|["\']?\s*[:=]))/i', $body ) ||
-		preg_match( '~<input\b[^<>]*\stype\s*=\s*(?:"password"|\'password\'|password(?=[\s/>]))~i', $body ) ) {
+function eligible_html( string $body, ?array &$reason = null ): bool {
+	$reason = null;
+	if ( 1 !== preg_match( '/\A\s*<!doctype\s+html\b/i', $body ) ) {
+		$reason = array( 'code' => 'html' );
+		return false;
+	}
+	if ( preg_match( '/(?:_wpnonce|_ajax_nonce|csrf[_-]?token|\bnonce(?:-|["\']?\s*[:=]))/i', $body ) ) {
+		$reason = array( 'code' => 'page_token' );
+		return false;
+	}
+	if ( preg_match( '~<input\b[^<>]*\stype\s*=\s*(?:"password"|\'password\'|password(?=[\s/>]))~i', $body ) ) {
+		$reason = array( 'code' => 'page_token' );
 		return false;
 	}
 	// A plain site search is safe. Other forms can embed state or require a fresh token.
 	if ( false === preg_match_all( '/<form\b[^>]*>/i', $body, $forms ) ) {
+		$reason = array( 'code' => 'page_form' );
 		return false;
 	}
 	foreach ( $forms[0] as $form ) {
 		if ( ! preg_match( '/\srole\s*=\s*(?:"search"|\'search\'|search(?=[\s>]))/i', $form ) ||
 			! preg_match( '/\smethod\s*=\s*(?:"get"|\'get\'|get(?=[\s>]))/i', $form ) ) {
+			$reason = array( 'code' => 'page_form' );
 			return false;
 		}
 	}
 	return true;
 }
 
+function page_bypass_reason(): ?array {
+	if ( defined( 'DONOTCACHEPAGE' ) && DONOTCACHEPAGE ) {
+		return array( 'code' => 'do_not_cache' );
+	}
+	if ( is_user_logged_in() ) {
+		return array( 'code' => 'logged_in' );
+	}
+	foreach ( array( 'admin' => 'is_admin', 'not_found' => 'is_404', 'feed' => 'is_feed', 'search' => 'is_search', 'preview' => 'is_preview', 'embed' => 'is_embed', 'trackback' => 'is_trackback' ) as $context => $check ) {
+		if ( $check() ) {
+			return array( 'code' => 'wordpress_context', 'detail' => $context );
+		}
+	}
+	if ( is_singular() && post_password_required() ) {
+		return array( 'code' => 'password' );
+	}
+	return headers_sent() ? array( 'code' => 'headers_sent' ) : null;
+}
+
+function store_rendered_page( array $request, string $body, bool $php_compresses_body ): array {
+	$status = http_response_code();
+	if ( ! in_array( $status, array( 200, false ), true ) ) {
+		return array( 'code' => 'status', 'detail' => (string) $status );
+	}
+	$headers = replayable_headers( headers_list(), true, $php_compresses_body, $reason );
+	if ( null === $headers ) {
+		return $reason;
+	}
+	if ( defined( 'DONOTCACHEPAGE' ) && DONOTCACHEPAGE ) {
+		return array( 'code' => 'do_not_cache' );
+	}
+	if ( function_exists( 'session_status' ) && PHP_SESSION_ACTIVE === session_status() ) {
+		return array( 'code' => 'php_session' );
+	}
+	$error = error_get_last();
+	if ( in_array( $error['type'] ?? 0, array( E_ERROR, E_PARSE, E_CORE_ERROR, E_COMPILE_ERROR, E_USER_ERROR ), true ) ) {
+		return array( 'code' => 'php_error' );
+	}
+	if ( ! eligible_html( $body, $reason ) ) {
+		return $reason;
+	}
+	// An older writer can still be in PHP's opcode cache during an upgrade.
+	return array( 'code' => write_entry( $request, $headers, $body ) ?? 'unknown' );
+}
+
 function capture_response( array $request ): void {
-	if ( ( defined( 'DONOTCACHEPAGE' ) && DONOTCACHEPAGE ) || is_user_logged_in() || is_admin() ||
-		is_404() || is_feed() || is_search() || is_preview() || is_embed() || is_trackback() ||
-		( is_singular() && post_password_required() ) || headers_sent() ) {
+	$probe  = $request['probe'] ?? null;
+	$reason = page_bypass_reason();
+	if ( null !== $reason ) {
+		report_probe( $probe, $reason['code'], $reason['detail'] ?? '' );
 		return;
 	}
 
 	header( 'X-TADL-Page-Cache: MISS' );
 	$body = '';
 	$php_compresses_body = in_array( 'zlib output compression', ob_list_handlers(), true );
-	ob_start( static function ( string $chunk, int $phase ) use ( $request, &$body, $php_compresses_body ): string {
-		if ( null === $body || $phase & ( PHP_OUTPUT_HANDLER_CLEAN | PHP_OUTPUT_HANDLER_FLUSH ) || strlen( $body ) + strlen( $chunk ) > MAX_BODY ) {
+	$started = ob_start( static function ( string $chunk, int $phase ) use ( $request, &$body, $php_compresses_body, $probe ): string {
+		if ( null === $body ) {
+			return $chunk;
+		}
+		if ( $phase & ( PHP_OUTPUT_HANDLER_CLEAN | PHP_OUTPUT_HANDLER_FLUSH ) ) {
+			report_probe( $probe, 'buffer' );
+			$body = null;
+			return $chunk;
+		}
+		if ( strlen( $body ) + strlen( $chunk ) > MAX_BODY ) {
+			report_probe( $probe, 'body_size' );
 			$body = null;
 			return $chunk;
 		}
 		$body .= $chunk;
 		if ( $phase & PHP_OUTPUT_HANDLER_FINAL ) {
-			$headers = replayable_headers( headers_list(), true, $php_compresses_body );
-			$error   = error_get_last();
-			if ( in_array( http_response_code(), array( 200, false ), true ) && null !== $headers &&
-				! ( defined( 'DONOTCACHEPAGE' ) && DONOTCACHEPAGE ) &&
-				! ( function_exists( 'session_status' ) && PHP_SESSION_ACTIVE === session_status() ) &&
-				! in_array( $error['type'] ?? 0, array( E_ERROR, E_PARSE, E_CORE_ERROR, E_COMPILE_ERROR, E_USER_ERROR ), true ) &&
-				eligible_html( $body ) ) {
-				write_entry( $request, $headers, $body );
-			}
+			$reason = store_rendered_page( $request, $body, $php_compresses_body );
+			report_probe( $probe, $reason['code'], $reason['detail'] ?? '' );
 		}
 		return $chunk;
 	}, 16384 );
+	if ( ! $started ) {
+		report_probe( $probe, 'buffer' );
+	}
 }
 
 function bootstrap_cache(): ?array {
-	$request = request_to_cache();
-	if ( null !== $request && serve_entry( $request ) ) {
+	$probe   = probe_context();
+	$request = request_to_cache( $reason );
+	if ( null === $request ) {
+		report_probe( $probe, $reason['code'], $reason['detail'] ?? '' );
+		return null;
+	}
+	if ( serve_entry( $request ) ) {
+		report_probe( $probe, 'hit' );
 		exit;
+	}
+	if ( null !== $probe ) {
+		$request['probe'] = $probe;
 	}
 	return $request;
 }

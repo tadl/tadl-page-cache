@@ -112,9 +112,12 @@ function entry_path( string $directory, int $slot ): string {
 	return $directory . '/' . $slot . '.cache';
 }
 
-function write_entry( array $request, array $headers, string $body ): void {
-	if ( '' === $body || strlen( $body ) > MAX_BODY ) {
-		return;
+function write_entry( array $request, array $headers, string $body ): string {
+	if ( '' === $body ) {
+		return 'html';
+	}
+	if ( strlen( $body ) > MAX_BODY ) {
+		return 'body_size';
 	}
 	$directory = $request['directory'];
 	$metadata  = json_encode( array(
@@ -124,14 +127,17 @@ function write_entry( array $request, array $headers, string $body ): void {
 		'headers'    => $headers,
 	), JSON_UNESCAPED_SLASHES );
 	if ( false === $metadata || strlen( $metadata ) >= MAX_METADATA ) {
-		return;
+		return 'write_failed';
 	}
-	lock_cache( $directory, static function () use ( $directory, $request, $metadata, $body ): bool {
+	$outcome = 'write_failed';
+	$saved   = lock_cache( $directory, static function () use ( $directory, $request, $metadata, $body, &$outcome ): bool {
 		$state = read_state( $directory );
 		if ( null === $state || $state['generation'] !== $request['generation'] ) {
 			// An edit or a settings change overtook this render.
+			$outcome = 'invalidated';
 			return false;
 		}
 		return replace_file( entry_path( $directory, $request['slot'] ), $metadata . "\n", $body );
 	} );
+	return $saved ? 'stored' : $outcome;
 }

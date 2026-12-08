@@ -2,6 +2,9 @@
 
 namespace TADL\PageCache;
 
+require_once __DIR__ . '/contents.php';
+require_once __DIR__ . '/tester-admin.php';
+
 const SETTINGS_SLUG = 'tadl-page-cache';
 
 add_action( 'admin_bar_menu', __NAMESPACE__ . '\\add_toolbar_button', 90 );
@@ -277,6 +280,8 @@ function settings_page(): void {
 				<?php endif; ?>
 			</p>
 		</form>
+		<?php render_cache_tester( $default ); ?>
+		<?php render_contents( $directory, $active && ! $blocked ? $state : null ); ?>
 	</div>
 	<?php
 }

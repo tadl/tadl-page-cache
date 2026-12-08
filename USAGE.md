@@ -23,6 +23,10 @@ Use the site's canonical host and scheme. The cache bypasses requests with cooki
 
 ## Check a page
 
+Open **Settings → TADL Page Cache**. **Contents** shows which configured paths have a fresh, expired, or empty entry, along with their size and expiry. The disk total includes older files that WordPress no longer serves and will replace as the cache fills.
+
+In **Cache tester**, enter a public path such as `/about/` and choose **Test page**. The tester makes two signed-out requests to the site's canonical address. It shows whether each request served a cached copy, stored a fresh copy, or skipped caching and why. Testing can warm the selected page. If WordPress cannot reach the page or the request never reaches the cache, the tester reports what it could observe.
+
 Send two anonymous GET requests to the exact path. Inspect the page-cache response header in browser developer tools or with `curl`.
 
 ```sh
