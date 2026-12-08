@@ -68,7 +68,7 @@ function has_private_request_headers( array $server ): bool {
 }
 
 /** Keep complete known headers and decline responses carrying unsafe or unknown metadata. */
-function replayable_headers( array $headers, bool $require_html = true ): ?array {
+function replayable_headers( array $headers, bool $require_html = true, bool $php_compresses_body = false ): ?array {
 	$replay  = array();
 	$is_html = false;
 	foreach ( $headers as $header ) {
@@ -93,6 +93,12 @@ function replayable_headers( array $headers, bool $require_html = true ): ?array
 					return null;
 				}
 				break;
+			case 'content-encoding':
+				if ( ! $php_compresses_body || ! in_array( strtolower( $value ), array( 'gzip', 'deflate' ), true ) ) {
+					return null;
+				}
+				// PHP applies its compression handler again when serving a hit.
+				continue 2;
 			case 'content-security-policy':
 			case 'content-security-policy-report-only':
 				if ( false !== stripos( $value, 'nonce-' ) ) {
@@ -161,7 +167,8 @@ function serve_entry( array $request ): bool {
 
 function eligible_html( string $body ): bool {
 	if ( 1 !== preg_match( '/\A\s*<!doctype\s+html\b/i', $body ) ||
-		preg_match( '/(?:_wpnonce|_ajax_nonce|csrf[_-]?token|\bnonce(?:-|["\']?\s*[:=])|\btype\s*=\s*["\']?password\b)/i', $body ) ) {
+		preg_match( '/(?:_wpnonce|_ajax_nonce|csrf[_-]?token|\bnonce(?:-|["\']?\s*[:=]))/i', $body ) ||
+		preg_match( '~<input\b[^<>]*\stype\s*=\s*(?:"password"|\'password\'|password(?=[\s/>]))~i', $body ) ) {
 		return false;
 	}
 	// A plain site search is safe. Other forms can embed state or require a fresh token.
@@ -186,14 +193,15 @@ function capture_response( array $request ): void {
 
 	header( 'X-TADL-Page-Cache: MISS' );
 	$body = '';
-	ob_start( static function ( string $chunk, int $phase ) use ( $request, &$body ): string {
+	$php_compresses_body = in_array( 'zlib output compression', ob_list_handlers(), true );
+	ob_start( static function ( string $chunk, int $phase ) use ( $request, &$body, $php_compresses_body ): string {
 		if ( null === $body || $phase & ( PHP_OUTPUT_HANDLER_CLEAN | PHP_OUTPUT_HANDLER_FLUSH ) || strlen( $body ) + strlen( $chunk ) > MAX_BODY ) {
 			$body = null;
 			return $chunk;
 		}
 		$body .= $chunk;
 		if ( $phase & PHP_OUTPUT_HANDLER_FINAL ) {
-			$headers = replayable_headers( headers_list() );
+			$headers = replayable_headers( headers_list(), true, $php_compresses_body );
 			$error   = error_get_last();
 			if ( in_array( http_response_code(), array( 200, false ), true ) && null !== $headers &&
 				! ( defined( 'DONOTCACHEPAGE' ) && DONOTCACHEPAGE ) &&

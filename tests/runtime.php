@@ -82,7 +82,10 @@ try {
 	}
 	$public_headers = array_merge( $html, array( 'Vary: Accept-Encoding', 'X-Frame-Options: SAMEORIGIN' ) );
 	check( $public_headers === replayable_headers( $public_headers ), 'Compatible variants and security headers should be retained.' );
+	check( $public_headers === replayable_headers( array_merge( $public_headers, array( 'Content-Encoding: gzip' ) ), true, true ), 'PHP compression must not prevent storing decoded HTML.' );
 	check( eligible_html( '<!DOCTYPE html><form role="search" method="get" action="/"></form>' ), 'Ordinary GET site search is allowed.' );
+	check( eligible_html( '<!DOCTYPE html><style>input[type=password]{font:inherit}</style><p>Public page</p>' ), 'Theme CSS for password inputs must not block public pages.' );
+	check( ! eligible_html( '<!DOCTYPE html><input name="secret" type=password>' ), 'Password input markup must bypass caching.' );
 	check( ! eligible_html( '<!DOCTYPE html><form method="post" action="/"></form>' ), 'POST forms must bypass caching.' );
 	check( ! eligible_html( '<!DOCTYPE html><script>window.value={"nonce":"example"};</script>' ), 'Rendered nonce values must bypass caching.' );
 	check( ! eligible_html( '{"value":"json"}' ), 'Non-HTML bodies must bypass caching.' );
