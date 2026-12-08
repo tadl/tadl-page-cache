@@ -1,6 +1,6 @@
 # TADL Page Cache user guide
 
-TADL Page Cache saves rendered HTML for public pages you select. It works with single-site WordPress and stores pages on disk.
+TADL Page Cache saves rendered HTML for public pages on demand. It works with single-site WordPress and keeps a bounded cache on disk.
 
 ## Install
 
@@ -16,18 +16,22 @@ Install and activate [TADL Site Versions](https://wordpress.tools.tadl.org/plugi
    define( 'TADL_PAGE_CACHE_DIR', '/var/cache/example-wordpress' );
    ```
 
-3. Open **Settings → TADL Page Cache**. Search for a published WordPress page and add it from the results, or use **Add homepage**. For other public routes, add an exact URL path such as `/events/`, including its canonical trailing slash. Leave out pages that vary by visitor, have forms other than an ordinary GET search, or need to show schedule and feed changes immediately.
+3. Open **Settings → TADL Page Cache**. Choose **All public pages** to cache eligible pages as people visit them. Enter exact paths to exclude pages that need to stay dynamic, such as `/events/`. Choose **Selected pages** to build a list using the page picker, **Add homepage**, or **Add exact path**. Use the canonical trailing slash when entering a path.
 4. Leave the lifetime at 120 seconds for an initial trial, then choose **Enable page cache**. WordPress must be able to write `wp-content/advanced-cache.php`. If another plugin already owns that drop-in, disable its page cache and follow its removal instructions first.
 
-Use the site's canonical host and scheme. The cache bypasses requests with cookies, authentication, query strings, explicit revalidation, and proxy rewrite or forwarding headers. Responses with private cache headers, cookies, unexpected headers, or a detected form token stay dynamic. Verify public pages with the theme and plugins that will serve them.
+Use the site's canonical host and scheme. The cache bypasses requests with cookies, authentication, explicit revalidation, and proxy rewrite or forwarding headers. Responses with private cache headers, cookies, unexpected headers, or a detected form token stay dynamic. Verify public pages with the theme and plugins that will serve them.
 
-To change the selection, add more pages or remove individual paths under **Settings → TADL Page Cache**, then choose **Save changes**. Existing paths carry forward when you update the plugin.
+Existing installations keep their selected paths and continue in **Selected pages** after the upgrade. Switch to **All public pages** and choose **Save changes** to enable it. Exclusions match exact paths, so excluding `/events/` still allows an eligible child path such as `/events/archive/`.
+
+### URLs with GET parameters
+
+**Bypass URLs with GET parameters** is checked by default. Leave it checked to keep URLs such as `/events/?month=may` dynamic. To cache query variants, uncheck it and enter up to 16 names under **Approved GET parameters**, separated by spaces or commas. Every parameter in a request must be approved. Each full URL gets its own entry, so `/events/?month=may`, `/events/?month=june`, and `/events/` stay distinct. WordPress searches, previews, and requests with recognized authentication or token parameters stay dynamic.
 
 ## Check a page
 
-Open **Settings → TADL Page Cache**. **Contents** shows which configured paths have a fresh, expired, or empty entry, along with their size and expiry. The disk total includes older files that WordPress no longer serves and will replace as the cache fills.
+Open the **Contents** tab under **Settings → TADL Page Cache**. In **All public pages** mode, it shows entries currently held on disk with their size and expiry. Use **Do not cache** beside an entry to exclude its exact path and its query variants immediately. In **Selected pages** mode, Contents also shows selected paths that lack an entry. The disk total includes older files that the cache will replace as it fills.
 
-In **Cache tester**, enter a public path such as `/about/` and choose **Test page**. The tester makes two signed-out requests to the site's canonical address. It shows whether each request served a cached copy, stored a fresh copy, or skipped caching and why. Testing can warm the selected page. If WordPress cannot reach the page or the request never reaches the cache, the tester reports what it could observe.
+On the **Cache tester** tab, enter a public path such as `/about/` and choose **Test page**. Include the query string to test a URL with GET parameters. The tester makes two signed-out requests to the site's canonical address. It shows whether each request served a cached copy, stored a fresh copy, or skipped caching and why. Testing can warm the page. If WordPress cannot reach the page or the request never reaches the cache, the tester reports what it could observe.
 
 Send two anonymous GET requests to the exact path. Inspect the page-cache response header in browser developer tools or with `curl`.
 
@@ -43,7 +47,7 @@ Publishing, editing public content, and changing common display settings clears 
 
 If the dashboard is unavailable, add `define( 'TADL_PAGE_CACHE_DISABLED', true );` in `wp-config.php` above `wp-settings.php` to bypass the cache immediately. Clear the cache before removing that line.
 
-Up to 64 paths can be saved. Each stored HTML body is capped at 512 KiB. The maximum lifetime is five minutes. All entries share an approximately 33 MiB disk budget per installation, with room for one temporary write. Keep existing WordPress cron scheduling in place.
+You can save up to 64 selected or excluded paths. Each installation retains up to 64 cached entries at a time, including query variants. Each stored HTML body is capped at 512 KiB. The maximum lifetime is five minutes. All entries share an approximately 33 MiB disk budget per installation, with room for one temporary write. Keep existing WordPress cron scheduling in place.
 
 ## Updates
 

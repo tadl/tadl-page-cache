@@ -2,12 +2,15 @@
 
 namespace TADL\PageCache;
 
+require_once __DIR__ . '/cache-policy.php';
+require_once __DIR__ . '/entry-metadata.php';
+
 const DEFAULT_TTL  = 120;
 const MAX_TTL      = 300;
 const MAX_PATHS    = 64;
 const MAX_BODY     = 512 * 1024;
 const MAX_METADATA = 12 * 1024;
-const MAX_SETTINGS = 40 * 1024;
+const MAX_SETTINGS = 80 * 1024;
 
 function cache_directory( bool $create = false ): ?string {
 	if ( ! defined( 'TADL_PAGE_CACHE_DIR' ) || ! is_string( TADL_PAGE_CACHE_DIR ) || '/' !== substr( TADL_PAGE_CACHE_DIR, 0, 1 ) ) {
@@ -42,11 +45,24 @@ function read_state( string $directory ): ?array {
 		return null;
 	}
 	$state = json_decode( $raw, true, 8 );
-	if ( ! is_array( $state ) || ! isset( $state['origin'], $state['generation'], $state['ttl'], $state['paths'] ) ||
+	if ( ! is_array( $state ) || ! isset( $state['origin'], $state['generation'], $state['ttl'] ) ||
 		! is_string( $state['origin'] ) || ! is_string( $state['generation'] ) ||
-		! is_int( $state['ttl'] ) || $state['ttl'] < 15 || $state['ttl'] > MAX_TTL ||
-		! is_array( $state['paths'] ) || count( $state['paths'] ) > MAX_PATHS ) {
+		! is_int( $state['ttl'] ) || $state['ttl'] < 15 || $state['ttl'] > MAX_TTL ) {
 		return null;
+	}
+	$state += array( 'scope' => 'selected', 'excluded' => array(), 'root' => '/', 'cache_query' => false, 'query_names' => array() );
+	$paths  = uses_hashed_entries( $state ) ? ( $state['selected_paths'] ?? null ) : ( $state['paths'] ?? null );
+	if ( ! in_array( $state['scope'], array( 'all', 'selected' ), true ) || ! is_bool( $state['cache_query'] ) ||
+		! is_string( $state['root'] ) || '/' !== substr( $state['root'], -1 ) || ! valid_path( $state['root'] ) ||
+		! is_array( $paths ) || count( $paths ) > MAX_PATHS || ! is_array( $state['excluded'] ) || count( $state['excluded'] ) > MAX_PATHS ||
+		! is_array( $state['query_names'] ) || count( $state['query_names'] ) > MAX_QUERY_NAMES ) {
+		return null;
+	}
+	// An older runtime with this store in PHP's opcode cache must not look up hashed slots by list position.
+	if ( uses_hashed_entries( $state ) ) {
+		$state['paths'] = array();
+	} else {
+		unset( $state['selected_paths'] );
 	}
 	return $state;
 }
@@ -88,8 +104,19 @@ function save_state( string $directory, array $state ): bool {
 	} catch ( \Exception $exception ) {
 		return false;
 	}
+	return persist_state( $directory, $state );
+}
+
+/** Older stores reject advanced state because it has no legacy path list on disk. */
+function persist_state( string $directory, array $state ): bool {
+	if ( uses_hashed_entries( $state ) ) {
+		$state['selected_paths'] = configured_paths( $state );
+		unset( $state['paths'] );
+	} else {
+		unset( $state['selected_paths'] );
+	}
 	$json = json_encode( $state, JSON_UNESCAPED_SLASHES );
-	return false !== $json && replace_file( $directory . '/settings.json', $json );
+	return false !== $json && strlen( $json ) <= MAX_SETTINGS && replace_file( $directory . '/settings.json', $json );
 }
 
 function purge(): bool {
@@ -112,6 +139,77 @@ function entry_path( string $directory, int $slot ): string {
 	return $directory . '/' . $slot . '.cache';
 }
 
+/** Exclude one path without invalidating the other stored pages. */
+function exclude_cached_path( string $path ): string {
+	$directory = cache_directory();
+	if ( null === $directory || ! public_path( $path ) ) {
+		return 'error';
+	}
+	$notice = 'error';
+	lock_cache( $directory, static function () use ( $directory, $path, &$notice ): bool {
+		$state = read_state( $directory );
+		if ( null === $state || 'all' !== $state['scope'] || 0 !== strpos( $path, $state['root'] ) ) {
+			return false;
+		}
+		if ( in_array( $path, $state['excluded'], true ) ) {
+			$notice = 'excluded';
+			return true;
+		}
+		if ( count( $state['excluded'] ) >= MAX_PATHS ) {
+			$notice = 'exclusion_limit';
+			return false;
+		}
+		$state['excluded'][] = $path;
+		if ( ! persist_state( $directory, $state ) ) {
+			return false;
+		}
+		for ( $slot = 0; $slot < MAX_PATHS; ++$slot ) {
+			$file     = entry_path( $directory, $slot );
+			$metadata = stored_entry_metadata( $file );
+			if ( $path === ( $metadata['path'] ?? null ) ) {
+				@unlink( $file );
+			}
+		}
+		$notice = 'excluded';
+		return true;
+	} );
+	return $notice;
+}
+
+function stored_entry_metadata( string $file ): ?array {
+	$stream = @fopen( $file, 'rb' );
+	if ( false === $stream ) {
+		return null;
+	}
+	try {
+		return read_entry_metadata( $stream );
+	} finally {
+		fclose( $stream );
+	}
+}
+
+/** Reuse an existing key or take the first free slot, then replace the entry expiring first. */
+function replacement_slot( array $request ): int {
+	$available     = null;
+	$oldest        = $request['slots'][0];
+	$oldest_expiry = PHP_INT_MAX;
+	foreach ( $request['slots'] as $slot ) {
+		$metadata = stored_entry_metadata( entry_path( $request['directory'], $slot ) );
+		if ( null === $metadata || $request['generation'] !== $metadata['generation'] ) {
+			$available = $available ?? $slot;
+			continue;
+		}
+		if ( $request['key'] === ( $metadata['key'] ?? null ) ) {
+			return $slot;
+		}
+		if ( $metadata['expires'] < $oldest_expiry ) {
+			$oldest        = $slot;
+			$oldest_expiry = $metadata['expires'];
+		}
+	}
+	return $available ?? $oldest;
+}
+
 function write_entry( array $request, array $headers, string $body ): string {
 	if ( '' === $body ) {
 		return 'html';
@@ -120,24 +218,35 @@ function write_entry( array $request, array $headers, string $body ): string {
 		return 'body_size';
 	}
 	$directory = $request['directory'];
-	$metadata  = json_encode( array(
+	$metadata  = array(
 		'generation' => $request['generation'],
 		'expires'    => time() + $request['ttl'],
 		'bytes'      => strlen( $body ),
 		'headers'    => $headers,
-	), JSON_UNESCAPED_SLASHES );
+	);
+	$keyed     = isset( $request['key'] );
+	if ( $keyed ) {
+		$metadata += array( 'key' => $request['key'], 'path' => $request['path'], 'has_query' => '' !== $request['query'] );
+	}
+	$metadata = json_encode( $metadata, JSON_UNESCAPED_SLASHES );
 	if ( false === $metadata || strlen( $metadata ) >= MAX_METADATA ) {
 		return 'write_failed';
 	}
 	$outcome = 'write_failed';
-	$saved   = lock_cache( $directory, static function () use ( $directory, $request, $metadata, $body, &$outcome ): bool {
+	$saved   = lock_cache( $directory, static function () use ( $directory, $request, $keyed, $metadata, $body, &$outcome ): bool {
 		$state = read_state( $directory );
 		if ( null === $state || $state['generation'] !== $request['generation'] ) {
 			// An edit or a settings change overtook this render.
 			$outcome = 'invalidated';
 			return false;
 		}
-		return replace_file( entry_path( $directory, $request['slot'] ), $metadata . "\n", $body );
+		if ( 'all' === $state['scope'] && in_array( $request['path'], $state['excluded'], true ) ) {
+			// A Contents action can exclude this path without rotating the site's generation.
+			$outcome = 'excluded';
+			return false;
+		}
+		$slot = $keyed ? replacement_slot( $request ) : $request['slot'];
+		return replace_file( entry_path( $directory, $slot ), $metadata . "\n", $body );
 	} );
 	return $saved ? 'stored' : $outcome;
 }

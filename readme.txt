@@ -2,17 +2,22 @@
 Requires at least: 6.5
 Requires PHP: 7.4
 Tested up to: 7.2
-Stable tag: 0.3.0
+Stable tag: 0.4.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
-Serve selected public pages from a bounded disk cache.
+Serve public pages from a bounded disk cache.
 
 == Description ==
 
 For setup and instructions, visit https://wordpress.tools.tadl.org/plugins/tadl-page-cache.
 
 == Changelog ==
+
+= 0.4.0 =
+* Add on-demand caching for all eligible public pages, with exact path exclusions.
+* Add a default-on bypass for GET parameters and optional caching for approved public query variants.
+* Give Settings, Contents, and Cache tester their own tabs and extend diagnostics for the new modes.
 
 = 0.3.0 =
 * Add a searchable WordPress page picker, a homepage shortcut, and individual path removal.

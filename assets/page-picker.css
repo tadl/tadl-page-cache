@@ -1,15 +1,15 @@
-#tadl-page-cache-picker {
+.tadl-page-cache-picker {
 	max-width: 42rem;
 }
 
-#tadl-page-cache-picker .tadl-page-picker-row {
+#tadl-page-cache-settings .tadl-page-picker-row {
 	display: flex;
 	flex-wrap: wrap;
 	align-items: flex-end;
 	gap: 6px 8px;
 }
 
-#tadl-page-cache-picker [hidden] {
+#tadl-page-cache-settings [hidden] {
 	display: none;
 }
 
@@ -23,7 +23,7 @@
 	margin-bottom: 4px;
 }
 
-#tadl-page-cache-picker .tadl-page-picker-search input {
+#tadl-page-cache-settings .tadl-page-picker-search input {
 	width: 100%;
 	margin: 0;
 }

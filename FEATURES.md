@@ -1,9 +1,9 @@
 # TADL Page Cache features
 
-Serve high-traffic public pages from disk and let WordPress handle the rest.
+Serve public pages from a bounded disk cache.
 
-- Pick published WordPress pages, add the homepage or an exact public path, and set a short refresh period.
-- Skip signed-in visitors, search URLs, and other requests with cookies or query strings.
+- Cache all eligible public pages as people visit them, or choose individual pages. Exclude specific paths in all-pages mode.
+- Bypass signed-in visitors, search results, and requests with cookies. Bypass URLs with GET parameters by default, with an option to cache separate variants for approved public parameters.
 - Clear cached pages automatically after common content edits, or clear them immediately from the dashboard.
 - See cached paths, disk usage, and expiry in the Contents panel.
 - Test an anonymous request from the dashboard to see whether it hit the cache or why it skipped caching.

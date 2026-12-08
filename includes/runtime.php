@@ -3,6 +3,7 @@
 namespace TADL\PageCache;
 
 require_once __DIR__ . '/store.php';
+require_once __DIR__ . '/cache-policy.php';
 require_once __DIR__ . '/entry-metadata.php';
 require_once __DIR__ . '/probe.php';
 
@@ -13,11 +14,6 @@ function request_to_cache( ?array &$reason = null ): ?array {
 		return null;
 	}
 
-	$path = $_SERVER['REQUEST_URI'] ?? '';
-	if ( ! public_path( $path ) ) {
-		$reason = array( 'code' => 'path' );
-		return null;
-	}
 	$directory = cache_directory();
 	$state     = null === $directory ? null : read_state( $directory );
 	if ( null === $state ) {
@@ -29,15 +25,17 @@ function request_to_cache( ?array &$reason = null ): ?array {
 		$reason = array( 'code' => 'origin' );
 		return null;
 	}
-	$slot = array_search( $path, $state['paths'], true );
-	if ( ! is_int( $slot ) || $slot < 0 || $slot >= MAX_PATHS ) {
-		$reason = array( 'code' => 'not_selected' );
+	$target = cache_request_target( $_SERVER['REQUEST_URI'] ?? '', $state, $reason );
+	if ( null === $target ) {
 		return null;
 	}
-	return array(
+	if ( $target['query'] !== ( $_SERVER['QUERY_STRING'] ?? '' ) ) {
+		$reason = array( 'code' => 'query_unapproved' );
+		return null;
+	}
+	return $target + array(
 		'directory'  => $directory,
-		'slot'       => $slot,
-		'path'       => $path,
+		'slot'       => $target['slots'][0],
 		'generation' => $state['generation'],
 		'ttl'        => $state['ttl'],
 	);
@@ -58,9 +56,6 @@ function request_bypass_reason(): ?array {
 	}
 	if ( ( $_SERVER['REQUEST_METHOD'] ?? '' ) !== 'GET' ) {
 		return array( 'code' => 'method' );
-	}
-	if ( ( $_SERVER['QUERY_STRING'] ?? '' ) !== '' ) {
-		return array( 'code' => 'query' );
 	}
 	if ( ( $_SERVER['HTTP_COOKIE'] ?? '' ) !== '' || ! empty( $_COOKIE ) ) {
 		return array( 'code' => 'cookie' );
@@ -202,13 +197,23 @@ function serve_entry( array $request ): bool {
 	if ( ! in_array( http_response_code(), array( 200, false ), true ) || null === replayable_headers( headers_list(), false ) ) {
 		return false;
 	}
-	$stream = @fopen( entry_path( $request['directory'], $request['slot'] ), 'rb' );
+	foreach ( $request['slots'] as $slot ) {
+		if ( serve_slot( $request, $slot ) ) {
+			return true;
+		}
+	}
+	return false;
+}
+
+function serve_slot( array $request, int $slot ): bool {
+	$stream = @fopen( entry_path( $request['directory'], $slot ), 'rb' );
 	if ( false === $stream ) {
 		return false;
 	}
 	try {
 		$metadata = read_entry_metadata( $stream );
-		if ( null === $metadata || $request['generation'] !== $metadata['generation'] || $metadata['expires'] <= time() ) {
+		if ( null === $metadata || $request['generation'] !== $metadata['generation'] || $metadata['expires'] <= time() ||
+			$request['key'] !== ( $metadata['key'] ?? null ) || ( isset( $metadata['path'] ) && $request['path'] !== $metadata['path'] ) ) {
 			return false;
 		}
 		$headers = replayable_headers( $metadata['headers'] );

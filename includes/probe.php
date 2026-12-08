@@ -4,6 +4,10 @@ namespace TADL\PageCache;
 
 const PROBE_FILE = '/.cache-test.json';
 
+function probe_target_key( string $uri ): string {
+	return hash( 'sha256', $uri );
+}
+
 function request_origin(): string {
 	$secure = isset( $_SERVER['HTTPS'] ) ? in_array( strtolower( (string) $_SERVER['HTTPS'] ), array( 'on', '1' ), true ) : ( 443 === (int) ( $_SERVER['SERVER_PORT'] ?? 0 ) );
 	return ( $secure ? 'https://' : 'http://' ) . strtolower( $_SERVER['HTTP_HOST'] ?? '' );
@@ -31,7 +35,7 @@ function read_probe( string $directory ): ?array {
 	}
 	$probe = json_decode( $raw, true, 4 );
 	return is_array( $probe ) && is_string( $probe['token'] ?? null ) && is_int( $probe['expires'] ?? null ) &&
-		is_string( $probe['origin'] ?? null ) && is_string( $probe['path'] ?? null ) ? $probe : null;
+		is_string( $probe['origin'] ?? null ) && is_string( $probe['target'] ?? null ) ? $probe : null;
 }
 
 function begin_probe( string $directory, string $origin, string $path ): ?string {
@@ -44,7 +48,7 @@ function begin_probe( string $directory, string $origin, string $path ): ?string
 		'token'   => $token,
 		'expires' => time() + 30,
 		'origin'  => $origin,
-		'path'    => $path,
+		'target'  => probe_target_key( $path ),
 	), JSON_UNESCAPED_SLASHES );
 	if ( false === $json || strlen( $json ) > 1536 ) {
 		return null;
@@ -63,7 +67,7 @@ function probe_context(): ?array {
 	$directory = cache_directory();
 	$probe     = null === $directory ? null : read_probe( $directory );
 	if ( null === $probe || ! hash_equals( $probe['token'], $token ) || $probe['expires'] <= time() ||
-		$probe['origin'] !== request_origin() || $probe['path'] !== ( $_SERVER['REQUEST_URI'] ?? '' ) ) {
+		$probe['origin'] !== request_origin() || ! hash_equals( $probe['target'], probe_target_key( $_SERVER['REQUEST_URI'] ?? '' ) ) ) {
 		return null;
 	}
 	return array( 'directory' => $directory, 'token' => $token );

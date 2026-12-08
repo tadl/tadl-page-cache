@@ -58,6 +58,15 @@ try {
 		check_probe( is_array( probe_context() ), 'The new test ticket should still exist.' );
 		end_probe( $directory, $new );
 		check_probe( null === probe_context(), 'Finishing the test should remove the ticket.' );
+
+		$variant = begin_probe( $directory, 'https://example.org', '/books/?view=synthetic-value' );
+		$_SERVER['HTTP_X_TADL_PAGE_CACHE_PROBE'] = $variant;
+		$_SERVER['REQUEST_URI'] = '/books/?view=other-value';
+		check_probe( null === probe_context(), 'A ticket must not match a different query variant.' );
+		$_SERVER['REQUEST_URI'] = '/books/?view=synthetic-value';
+		check_probe( is_array( probe_context() ), 'The exact query variant should match its ticket.' );
+		check_probe( false === strpos( file_get_contents( $directory . '/.cache-test.json' ), 'synthetic-value' ), 'Query values must not appear in the diagnostic file.' );
+		end_probe( $directory, $variant );
 		return array( 'passed' => true );
 	} );
 	check_probe( array( 'passed' => true ) === $result, 'The test should complete successfully.' );

@@ -16,6 +16,10 @@ function read_entry_metadata( $stream ): ?array {
 		! is_array( $metadata['headers'] ) || false === $stat || $stat['size'] !== strlen( $line ) + $metadata['bytes'] ) {
 		return null;
 	}
+	if ( array_key_exists( 'key', $metadata ) && ( ! is_string( $metadata['key'] ) || ! preg_match( '/\A[a-f0-9]{64}\z/', $metadata['key'] ) ||
+		! is_string( $metadata['path'] ?? null ) || ! valid_path( $metadata['path'] ) || ! is_bool( $metadata['has_query'] ?? null ) ) ) {
+		return null;
+	}
 	$metadata['mtime']     = $stat['mtime'];
 	$metadata['file_size'] = $stat['size'];
 	return $metadata;

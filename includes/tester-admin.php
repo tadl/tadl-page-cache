@@ -2,18 +2,13 @@
 
 namespace TADL\PageCache;
 
+require_once __DIR__ . '/cache-policy.php';
 require_once __DIR__ . '/probe.php';
 
 add_action( 'load-settings_page_tadl-page-cache', __NAMESPACE__ . '\\process_cache_test' );
 
-/** Test only an exact public path on the site's configured origin. */
-function test_cache_path( string $path ): array {
-	if ( ! valid_path( $path ) ) {
-		return array( 'message' => __( 'Enter an exact page path such as /about/, with its canonical trailing slash.', 'tadl-page-cache' ) );
-	}
-	if ( ! public_path( $path ) ) {
-		return array( 'message' => __( 'This is a reserved WordPress path. The page cache skips it.', 'tadl-page-cache' ) );
-	}
+/** Test only an exact public URL on the site's configured origin. */
+function test_cache_path( string $uri ): array {
 	if ( defined( 'TADL_PAGE_CACHE_DISABLED' ) && TADL_PAGE_CACHE_DISABLED ) {
 		return array( 'message' => __( 'The emergency bypass is enabled in wp-config.php.', 'tadl-page-cache' ) );
 	}
@@ -26,30 +21,38 @@ function test_cache_path( string $path ): array {
 	if ( null === $state ) {
 		return array( 'message' => __( 'The cache settings or storage directory could not be read.', 'tadl-page-cache' ) );
 	}
-	if ( ! in_array( $path, $state['paths'], true ) ) {
-		return array( 'message' => __( 'This path is not listed under Public paths. Add its exact canonical path if you want to cache it.', 'tadl-page-cache' ) );
+	$target = cache_request_target( $uri, $state, $reason );
+	if ( null === $target ) {
+		$message = cache_test_skip_reason( $reason['code'] ?? '', $reason['detail'] ?? '' );
+		return array( 'message' => $message ?? __( 'The cache could not test this URL.', 'tadl-page-cache' ) );
 	}
-	$target = settings_from_input( $path, (string) DEFAULT_TTL );
-	if ( null === $target || $target['origin'] !== $state['origin'] ) {
+	$canonical = settings_from_input( $target['path'], (string) DEFAULT_TTL );
+	if ( null === $canonical || $canonical['origin'] !== $state['origin'] ) {
 		return array( 'message' => __( 'The configured cache URL does not match the current site address. Save the cache settings again.', 'tadl-page-cache' ) );
 	}
 
-	$result = with_probe_lock( $directory, static function () use ( $directory, $target, $path ): array {
-		$first  = test_cache_request( $directory, $target['origin'], $path );
-		$second = test_cache_request( $directory, $target['origin'], $path );
+	$uri    = $target['path'] . ( '' === $target['query'] ? '' : '?' . $target['query'] );
+	$origin = $canonical['origin'];
+	$result = with_probe_lock( $directory, static function () use ( $directory, $origin, $uri ): array {
+		$first  = test_cache_request( $directory, $origin, $uri );
+		$second = test_cache_request( $directory, $origin, $uri );
 		return array( 'requests' => array( $first, $second ) );
 	} );
 	return $result ?? array( 'message' => __( 'The tester could not open its lock. Try again after other tests finish and check the cache directory permissions if it persists.', 'tadl-page-cache' ) );
 }
 
-function test_cache_request( string $directory, string $origin, string $path ): array {
-	$token = begin_probe( $directory, $origin, $path );
+function test_cache_request( string $directory, string $origin, string $uri ): array {
+	if ( false !== strpos( $uri, '?' ) && ! function_exists( __NAMESPACE__ . '\\probe_target_key' ) ) {
+		// A probe implementation from an earlier release can still be in PHP's opcode cache.
+		return array( 'label' => __( 'Unavailable', 'tadl-page-cache' ), 'message' => __( 'The query tester is still loading after the update. Try again shortly.', 'tadl-page-cache' ) );
+	}
+	$token = begin_probe( $directory, $origin, $uri );
 	if ( null === $token ) {
 		return array( 'label' => __( 'Unavailable', 'tadl-page-cache' ), 'message' => __( 'WordPress could not prepare the cache test in the cache directory.', 'tadl-page-cache' ) );
 	}
 
 	try {
-		$response = wp_safe_remote_get( $origin . $path, array(
+		$response = wp_safe_remote_get( $origin . $uri, array(
 			'timeout'             => 5,
 			'redirection'         => 0,
 			'cookies'             => array(),
@@ -152,10 +155,12 @@ function cache_test_skip_reason( string $code, string $detail ): ?string {
 		'multisite'              => __( 'This cache is unavailable on WordPress multisite.', 'tadl-page-cache' ),
 		'debug_output'           => __( 'WordPress debug output is enabled.', 'tadl-page-cache' ),
 		'method'                 => __( 'The cache only serves GET requests.', 'tadl-page-cache' ),
-		'query'                  => __( 'Requests with query parameters bypass the page cache.', 'tadl-page-cache' ),
+		'query'                  => __( 'The setting to bypass URLs with GET parameters is enabled.', 'tadl-page-cache' ),
+		'query_unapproved'       => __( 'This URL has an unapproved GET parameter or an unsupported query string.', 'tadl-page-cache' ),
 		'cookie'                 => __( 'A cookie was present on the request.', 'tadl-page-cache' ),
 		'headers_sent'           => __( 'WordPress began sending output before the cache could capture the response.', 'tadl-page-cache' ),
-		'path'                   => __( 'The request path cannot be cached.', 'tadl-page-cache' ),
+		'path'                   => __( 'Enter an exact page path on this site, such as /about/, with its canonical trailing slash.', 'tadl-page-cache' ),
+		'excluded'               => __( 'This path is listed under Excluded paths.', 'tadl-page-cache' ),
 		'not_configured'         => __( 'The cache settings or storage directory could not be read.', 'tadl-page-cache' ),
 		'origin'                 => __( 'The request did not match the site’s canonical host and scheme.', 'tadl-page-cache' ),
 		'not_selected'           => __( 'The requested path is not listed under Public paths.', 'tadl-page-cache' ),
@@ -185,23 +190,25 @@ function process_cache_test(): void {
 	}
 	check_admin_referer( 'tadl_page_cache_test', '_tadl_page_cache_test_nonce' );
 	$input = $_POST['tadl_page_cache_test_path'];
-	$path = is_string( $input ) && strlen( $input ) <= 512 ? trim( wp_unslash( $input ) ) : '';
-	$GLOBALS['tadl_page_cache_test'] = array( 'path' => $path, 'result' => test_cache_path( $path ) );
+	$uri  = is_string( $input ) && strlen( $input ) <= MAX_REQUEST_URI ? trim( wp_unslash( $input ) ) : '';
+	$GLOBALS['tadl_page_cache_test'] = array( 'path' => explode( '?', $uri, 2 )[0], 'result' => test_cache_path( $uri ) );
 }
 
 function render_cache_tester( string $default_path ): void {
-	$test   = $GLOBALS['tadl_page_cache_test'] ?? array();
-	$path   = $test['path'] ?? $default_path;
-	$result = $test['result'] ?? null;
+	$test    = $GLOBALS['tadl_page_cache_test'] ?? array();
+	$prefill = $_GET['tadl_page_cache_test_path'] ?? '';
+	$prefill = is_string( $prefill ) ? wp_unslash( $prefill ) : '';
+	$path    = $test['path'] ?? ( public_path( $prefill ) ? $prefill : $default_path );
+	$result  = $test['result'] ?? null;
 	?>
 	<section aria-labelledby="tadl-page-cache-tester-heading">
 		<h2 id="tadl-page-cache-tester-heading"><?php esc_html_e( 'Cache tester', 'tadl-page-cache' ); ?></h2>
-		<form action="<?php echo esc_url( admin_url( 'options-general.php?page=tadl-page-cache' ) ); ?>" method="post">
+		<form action="<?php echo esc_url( admin_url( 'options-general.php?page=tadl-page-cache&tab=tester' ) ); ?>" method="post">
 			<?php wp_nonce_field( 'tadl_page_cache_test', '_tadl_page_cache_test_nonce', false ); ?>
 			<label for="tadl-page-cache-test-path"><?php esc_html_e( 'Page path', 'tadl-page-cache' ); ?></label>
-			<input type="text" name="tadl_page_cache_test_path" id="tadl-page-cache-test-path" class="regular-text code" maxlength="512" required value="<?php echo esc_attr( $path ); ?>" aria-describedby="tadl-page-cache-test-help">
+			<input type="text" name="tadl_page_cache_test_path" id="tadl-page-cache-test-path" class="regular-text code" maxlength="<?php echo esc_attr( MAX_REQUEST_URI ); ?>" required value="<?php echo esc_attr( $path ); ?>" aria-describedby="tadl-page-cache-test-help">
 			<button type="submit" class="button"><?php esc_html_e( 'Test page', 'tadl-page-cache' ); ?></button>
-			<p id="tadl-page-cache-test-help" class="description"><?php esc_html_e( 'Enter an exact path on this site, such as /about/. The tester sends two signed-out requests and can warm a cold cache entry.', 'tadl-page-cache' ); ?></p>
+			<p id="tadl-page-cache-test-help" class="description"><?php esc_html_e( 'Enter an exact path on this site, such as /about/. You can include GET parameters. The tester sends two signed-out requests and can warm the cache. Query values are cleared after testing.', 'tadl-page-cache' ); ?></p>
 		</form>
 		<?php if ( null !== $result ) : ?>
 			<div role="status">

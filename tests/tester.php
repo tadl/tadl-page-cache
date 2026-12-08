@@ -4,6 +4,7 @@ use function TADL\PageCache\cache_directory;
 use function TADL\PageCache\describe_cache_test_response;
 use function TADL\PageCache\lock_cache;
 use function TADL\PageCache\probe_context;
+use function TADL\PageCache\process_cache_test;
 use function TADL\PageCache\report_probe;
 use function TADL\PageCache\save_state;
 use function TADL\PageCache\test_cache_path;
@@ -22,6 +23,18 @@ function add_action( ...$args ): void {}
 
 function is_multisite(): bool {
 	return false;
+}
+
+function current_user_can( string $capability ): bool {
+	return 'manage_options' === $capability;
+}
+
+function check_admin_referer( string $action, string $field ): void {
+	check( 'tadl_page_cache_test' === $action && '_tadl_page_cache_test_nonce' === $field, 'A cache test must use its own nonce.' );
+}
+
+function wp_unslash( string $value ): string {
+	return stripslashes( $value );
 }
 
 function get_option( string $name ): string {
@@ -46,7 +59,8 @@ function wp_remote_retrieve_header( array $response, string $header ): string {
 }
 
 function wp_safe_remote_get( string $url, array $args ) {
-	check( 'https://example.org:8443/library/about/' === $url, 'The tester must keep the canonical origin, port, and site subdirectory.' );
+	$uri = $GLOBALS['expected_test_uri'];
+	check( 'https://example.org:8443' . $uri === $url, 'The tester must keep the canonical origin, port, site subdirectory, and approved query.' );
 	check( 0 === $args['redirection'], 'A redirect must never cause another request.' );
 	check( array() === $args['cookies'] && ! isset( $args['headers']['Cookie'] ) && ! isset( $args['headers']['Authorization'] ), 'Requests must be anonymous.' );
 	check( true === $args['sslverify'] && 5 === $args['timeout'], 'TLS and bounded requests must remain enabled.' );
@@ -55,10 +69,18 @@ function wp_safe_remote_get( string $url, array $args ) {
 	check( ! in_array( $token, $GLOBALS['sent_tokens'], true ), 'Each request must use a fresh ticket.' );
 	$GLOBALS['sent_tokens'][] = $token;
 
-	$_SERVER['HTTP_X_TADL_PAGE_CACHE_PROBE'] = $token;
-	$probe = probe_context();
-	check( null !== $probe, 'Only the real, matching probe can report a result.' );
-	report_probe( $probe, 1 === count( $GLOBALS['sent_tokens'] ) ? 'stored' : 'hit' );
+	$server = $_SERVER;
+	try {
+		$_SERVER['HTTP_X_TADL_PAGE_CACHE_PROBE'] = $token;
+		$_SERVER['REQUEST_URI']                  = $uri;
+		$_SERVER['QUERY_STRING']                 = explode( '?', $uri, 2 )[1] ?? '';
+		$_SERVER['REQUEST_METHOD']               = 'GET';
+		$probe = probe_context();
+		check( null !== $probe, 'Only the real, matching probe can report a result.' );
+		report_probe( $probe, 1 === count( $GLOBALS['sent_tokens'] ) ? 'stored' : 'hit' );
+	} finally {
+		$_SERVER = $server;
+	}
 	return array( 'status' => 200 );
 }
 
@@ -92,14 +114,47 @@ try {
 		'REQUEST_URI'     => '/library/about/',
 		'REQUEST_METHOD'  => 'GET',
 	);
-	$GLOBALS['sent_tokens'] = array();
+	$GLOBALS['sent_tokens']       = array();
+	$GLOBALS['expected_test_uri'] = '/library/about/';
 	foreach ( array( 'https://example.net/', '//example.net/', '/library/about/?different=1', '/library/wp-json/', '/library/other/' ) as $path ) {
 		check( isset( test_cache_path( $path )['message'] ), 'Invalid, reserved, and unselected paths must be rejected.' );
 	}
+	$bypassed = test_cache_path( '/library/about/?edition=sample' );
+	check( false !== strpos( $bypassed['message'] ?? '', 'bypass URLs with GET parameters' ), 'Legacy settings must report the default GET parameter bypass.' );
 	check( array() === $GLOBALS['sent_tokens'], 'Rejected paths must not reach the HTTP transport.' );
 	$test = test_cache_path( '/library/about/' );
 	check( array( 'Stored', 'Hit' ) === array_column( $test['requests'], 'label' ), 'A test must report the two anonymous outcomes in order.' );
 	check( null === probe_context(), 'The diagnostic ticket should be removed after the test.' );
+
+	$all = array(
+		'origin'      => 'https://example.org:8443',
+		'ttl'         => 120,
+		'scope'       => 'all',
+		'root'        => '/library/',
+		'paths'       => array( '/library/about/' ),
+		'excluded'    => array( '/library/excluded/' ),
+		'cache_query' => true,
+		'query_names' => array( 'edition' ),
+	);
+	check( lock_cache( $directory, static function () use ( $directory, $all ): bool {
+		return save_state( $directory, $all );
+	} ), 'Enable all-pages mode with an approved public parameter.' );
+	$GLOBALS['sent_tokens'] = array();
+	$excluded = test_cache_path( '/library/excluded/?edition=sample' );
+	check( false !== strpos( $excluded['message'] ?? '', 'Excluded paths' ), 'Exclusions apply to query variants.' );
+	$unknown_query = test_cache_path( '/library/archive/?unknown=synthetic-secret' );
+	check( false !== strpos( $unknown_query['message'] ?? '', 'unapproved GET parameter' ), 'An unapproved parameter must report a bypass reason.' );
+	check( false === strpos( $unknown_query['message'], 'synthetic-secret' ), 'Preflight messages must not expose parameter values.' );
+	check( array() === $GLOBALS['sent_tokens'], 'Paths rejected by coverage or query settings must not reach HTTP.' );
+	$GLOBALS['expected_test_uri'] = '/library/archive/?edition=synthetic-query-value';
+	$_SERVER['REQUEST_METHOD']    = 'POST';
+	$_POST['tadl_page_cache_test_path'] = $GLOBALS['expected_test_uri'];
+	process_cache_test();
+	$query_test = $GLOBALS['tadl_page_cache_test'];
+	check( array( 'Stored', 'Hit' ) === array_column( $query_test['result']['requests'] ?? array(), 'label' ), 'All-pages mode tests an approved query on a path absent from the selected list.' );
+	check( '/library/archive/' === $query_test['path'], 'The postback field must clear query values.' );
+	check( false === strpos( json_encode( $query_test ), 'synthetic-query-value' ), 'A query value must not appear in the result.' );
+	unset( $_POST['tadl_page_cache_test_path'], $GLOBALS['tadl_page_cache_test'] );
 
 	$unsafe = describe_cache_test_response( array( 'status' => 200 ), array( 'code' => 'response_header', 'detail' => "Cookie: synthetic-value" ) );
 	check( 'Skipped' === $unsafe['label'] && false === strpos( $unsafe['message'], 'synthetic-value' ), 'The tester must not expose header values.' );
