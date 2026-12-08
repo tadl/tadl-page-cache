@@ -1,0 +1,18 @@
+=== TADL Page Cache ===
+Requires at least: 6.5
+Requires PHP: 7.4
+Tested up to: 7.2
+Stable tag: 0.1.0
+License: GPLv2 or later
+License URI: https://www.gnu.org/licenses/gpl-2.0.html
+
+Serve selected public pages from a bounded disk cache.
+
+== Description ==
+
+For setup and instructions, visit https://wordpress.tools.tadl.org/plugins/tadl-page-cache.
+
+== Changelog ==
+
+= 0.1.0 =
+* Cache selected public HTML pages on disk, with a short lifetime, automatic invalidation, and an admin purge button.

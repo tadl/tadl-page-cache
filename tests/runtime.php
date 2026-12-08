@@ -1,0 +1,117 @@
+<?php
+
+use function TADL\PageCache\cache_directory;
+use function TADL\PageCache\eligible_html;
+use function TADL\PageCache\entry_path;
+use function TADL\PageCache\lock_cache;
+use function TADL\PageCache\purge;
+use function TADL\PageCache\read_state;
+use function TADL\PageCache\replayable_headers;
+use function TADL\PageCache\request_to_cache;
+use function TADL\PageCache\save_state;
+use function TADL\PageCache\write_entry;
+
+function check( bool $condition, string $description ): void {
+	if ( ! $condition ) {
+		throw new RuntimeException( $description );
+	}
+}
+
+function is_multisite(): bool {
+	return false;
+}
+
+$fixture = sys_get_temp_dir() . '/tadl-page-cache-' . bin2hex( random_bytes( 12 ) );
+mkdir( $fixture, 0700 );
+mkdir( $fixture . '/wordpress' );
+mkdir( $fixture . '/cache' );
+define( 'ABSPATH', $fixture . '/wordpress/' );
+define( 'TADL_PAGE_CACHE_DIR', $fixture . '/cache' );
+define( 'WP_DEBUG', false );
+define( 'WP_DEBUG_DISPLAY', false );
+require __DIR__ . '/../includes/runtime.php';
+
+try {
+	$server = array(
+		'DOCUMENT_ROOT'   => ABSPATH,
+		'HTTPS'           => 'on',
+		'HTTP_HOST'       => 'example.org',
+		'REQUEST_METHOD'  => 'GET',
+		'REQUEST_URI'     => '/books/',
+		'QUERY_STRING'    => '',
+		'HTTP_ACCEPT'     => 'text/html,application/xhtml+xml,*/*;q=0.8',
+	);
+	$_SERVER = $server;
+	$_COOKIE = array();
+	check( null === request_to_cache(), 'A cache with no settings must remain disabled.' );
+	$directory = cache_directory( true );
+	check( is_string( $directory ), 'The private site directory should be created.' );
+	check( lock_cache( $directory, static function () use ( $directory ): bool {
+		return save_state( $directory, array( 'origin' => 'https://example.org', 'paths' => array( '/books/', '/about/' ), 'ttl' => 120 ) );
+	} ), 'The initial generation should be written.' );
+	$request = request_to_cache();
+	check( 0 === $request['slot'], 'Only the matching configured slot should be selected.' );
+
+	foreach ( array(
+		'REQUEST_METHOD'       => 'POST',
+		'REQUEST_URI'          => '/books',
+		'QUERY_STRING'         => 's=library',
+		'HTTP_COOKIE'          => 'example=1',
+		'HTTP_AUTHORIZATION'   => 'Basic synthetic-test-value',
+		'HTTP_CACHE_CONTROL'   => 'no-cache',
+		'HTTP_X_WP_NONCE'       => 'synthetic-test-value',
+		'HTTP_RANGE'            => 'bytes=0-100',
+		'HTTP_IF_NONE_MATCH'    => 'example',
+		'HTTP_HOST'             => 'staging.example.org',
+		'HTTP_ACCEPT'           => 'application/json',
+		'HTTP_FORWARDED'        => 'proto=https',
+		'HTTPS'                => 'off',
+	) as $header => $value ) {
+		$_SERVER = array_replace( $server, array( $header => $value ) );
+		check( null === request_to_cache(), $header . ' must bypass the cache.' );
+	}
+	$_SERVER = $server;
+	$_COOKIE = array( 'wordpress_logged_in_example' => 'synthetic' );
+	check( null === request_to_cache(), 'WordPress cookies must bypass the cache.' );
+	$_COOKIE = array();
+
+	$html = array( 'Content-Type: text/html; charset=UTF-8' );
+	check( $html === replayable_headers( $html ), 'HTML should be cacheable.' );
+	foreach ( array( 'Set-Cookie: session=example', 'Vary: Cookie', 'Cache-Control: no-store', 'Cache-Control: private', 'Content-Encoding: gzip', 'Location: /other/', 'Content-Security-Policy: script-src \'nonce-example\'' ) as $header ) {
+		check( null === replayable_headers( array_merge( $html, array( $header ) ) ), $header . ' must prevent caching.' );
+	}
+	$public_headers = array_merge( $html, array( 'Vary: Accept-Encoding', 'X-Frame-Options: SAMEORIGIN' ) );
+	check( $public_headers === replayable_headers( $public_headers ), 'Compatible variants and security headers should be retained.' );
+	check( eligible_html( '<!DOCTYPE html><form role="search" method="get" action="/"></form>' ), 'Ordinary GET site search is allowed.' );
+	check( ! eligible_html( '<!DOCTYPE html><form method="post" action="/"></form>' ), 'POST forms must bypass caching.' );
+	check( ! eligible_html( '<!DOCTYPE html><script>window.value={"nonce":"example"};</script>' ), 'Rendered nonce values must bypass caching.' );
+	check( ! eligible_html( '{"value":"json"}' ), 'Non-HTML bodies must bypass caching.' );
+
+	$body = '<!doctype html><title>Library</title>';
+	$file = entry_path( $directory, $request['slot'] );
+	write_entry( $request, $html, $body );
+	$original = file_get_contents( $file );
+	check( false !== strpos( $original, $body ), 'Rendered HTML should be stored as data.' );
+	check( purge(), 'Purging should rotate the cache generation.' );
+	check( read_state( $directory )['generation'] !== $request['generation'], 'The old entry must be invalidated.' );
+	$updated = request_to_cache();
+	write_entry( $updated, $html, $body . 'updated' );
+	$latest = file_get_contents( $file );
+	write_entry( $request, $html, $body . 'stale' );
+	check( $latest === file_get_contents( $file ), 'A render from before a purge must never replace a current entry.' );
+	check( null !== request_to_cache(), 'The cache should remain enabled after a successful purge.' );
+} finally {
+	if ( is_string( $directory ?? null ) ) {
+		foreach ( array( '.lock', 'settings.json', '0.cache' ) as $file ) {
+			if ( is_file( $directory . '/' . $file ) ) {
+				unlink( $directory . '/' . $file );
+			}
+		}
+		rmdir( $directory );
+	}
+	rmdir( $fixture . '/cache' );
+	rmdir( $fixture . '/wordpress' );
+	rmdir( $fixture );
+}
+
+echo "Page cache runtime checks passed.\n";
