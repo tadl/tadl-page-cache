@@ -16,7 +16,7 @@ function uses_hashed_entries( array $state ): bool {
 
 function public_query_name( string $name ): bool {
 	return 1 === preg_match( '/\A[A-Za-z][A-Za-z0-9_-]{0,39}\z/', $name ) &&
-		! in_array( strtolower( $name ), array( 's', 'rest_route', 'embed', 'feed', 'tb', 'add-to-cart', 'doing_wp_cron', 'wc-ajax', 'redirect_to', 'phpsessid', 'sid' ), true ) &&
+		! in_array( strtolower( $name ), array( 's', 'rest_route', 'embed', 'feed', 'tb', 'add-to-cart', 'doing_wp_cron', 'wc-ajax', 'redirect_to', 'phpsessid', 'sid', 'tvn1', 'tvn2' ), true ) &&
 		! preg_match( '/(?:preview|customiz|nonce|password|session|token|secret)|(?:^|[-_])(?:auth|key|code|pwd|login|logout|action|signature|verify|reset)(?:[-_]|$)/i', $name );
 }
 

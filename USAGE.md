@@ -21,6 +21,8 @@ Install and activate [TADL Site Versions](https://wordpress.tools.tadl.org/plugi
 
 Use the site's canonical host and scheme. The cache bypasses requests with cookies, authentication, explicit revalidation, and proxy rewrite or forwarding headers. Responses with private cache headers, cookies, unexpected headers, or a detected form token stay dynamic. Verify public pages with the theme and plugins that will serve them.
 
+Public views and embedded calendars from The Events Calendar can be cached when they render the current guest token for calendar navigation. These entries expire within the token's remaining lifetime. The calendar still processes navigation, search, and filters through its own endpoints.
+
 Existing installations keep their selected paths and continue in **Selected pages** after the upgrade. Switch to **All public pages** and choose **Save changes** to enable it. Exclusions match exact paths, so excluding `/events/` still allows an eligible child path such as `/events/archive/`.
 
 ### URLs with GET parameters

@@ -217,10 +217,15 @@ function write_entry( array $request, array $headers, string $body ): string {
 	if ( strlen( $body ) > MAX_BODY ) {
 		return 'body_size';
 	}
+	$now     = time();
+	$expires = min( $now + $request['ttl'], $request['expires_by'] ?? PHP_INT_MAX );
+	if ( $expires <= $now ) {
+		return 'page_token';
+	}
 	$directory = $request['directory'];
 	$metadata  = array(
 		'generation' => $request['generation'],
-		'expires'    => time() + $request['ttl'],
+		'expires'    => $expires,
 		'bytes'      => strlen( $body ),
 		'headers'    => $headers,
 	);

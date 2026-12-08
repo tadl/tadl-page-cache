@@ -5,6 +5,7 @@ namespace TADL\PageCache;
 require_once __DIR__ . '/store.php';
 require_once __DIR__ . '/cache-policy.php';
 require_once __DIR__ . '/entry-metadata.php';
+require_once __DIR__ . '/events-calendar.php';
 require_once __DIR__ . '/probe.php';
 
 /** Return a cacheable request only when its path and origin match the saved settings. */
@@ -235,15 +236,21 @@ function serve_slot( array $request, int $slot ): bool {
 	}
 }
 
-function eligible_html( string $body, ?array &$reason = null ): bool {
-	$reason = null;
+function eligible_html( string $body, ?array &$reason = null, ?int &$expires_by = null ): bool {
+	$reason     = null;
+	$expires_by = null;
 	if ( 1 !== preg_match( '/\A\s*<!doctype\s+html\b/i', $body ) ) {
 		$reason = array( 'code' => 'html' );
 		return false;
 	}
-	if ( preg_match( '/(?:_wpnonce|_ajax_nonce|csrf[_-]?token|\bnonce(?:-|["\']?\s*[:=]))/i', $body ) ) {
+	$tokens = '/(?:_wpnonce|_ajax_nonce|csrf[_-]?token|\bnonce-|\b(?:nonce|tvn[12])["\']?\s*[:=])/i';
+	if ( 0 !== preg_match( $tokens, $body ) ) {
 		$reason = array( 'code' => 'page_token' );
-		return false;
+		$markup = false === strpos( $body, 'tribe-events-view-nonce-data' ) ? null : calendar_guest_nonce_markup( $expires_by );
+		if ( null === $markup || 0 !== preg_match( $tokens, str_replace( $markup, "\n", $body ) ) ) {
+			return false;
+		}
+		$reason = null;
 	}
 	if ( preg_match( '~<input\b[^<>]*\stype\s*=\s*(?:"password"|\'password\'|password(?=[\s/>]))~i', $body ) ) {
 		$reason = array( 'code' => 'page_token' );
@@ -301,8 +308,15 @@ function store_rendered_page( array $request, string $body, bool $php_compresses
 	if ( in_array( $error['type'] ?? 0, array( E_ERROR, E_PARSE, E_CORE_ERROR, E_COMPILE_ERROR, E_USER_ERROR ), true ) ) {
 		return array( 'code' => 'php_error' );
 	}
-	if ( ! eligible_html( $body, $reason ) ) {
+	if ( ! eligible_html( $body, $reason, $expires_by ) ) {
 		return $reason;
+	}
+	if ( null !== $expires_by ) {
+		$request['ttl'] = min( $request['ttl'], $expires_by - time() );
+		if ( $request['ttl'] <= 0 ) {
+			return array( 'code' => 'page_token' );
+		}
+		$request['expires_by'] = $expires_by;
 	}
 	// An older writer can still be in PHP's opcode cache during an upgrade.
 	return array( 'code' => write_entry( $request, $headers, $body ) ?? 'unknown' );

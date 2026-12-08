@@ -30,6 +30,31 @@ function is_multisite(): bool {
 	return false;
 }
 
+function get_current_user_id(): int {
+	return $GLOBALS['test_user_id'] ?? 0;
+}
+
+function has_filter( string $hook ): bool {
+	return 'tec_events_views_v2_get_rest_nonces' === $hook && ! empty( $GLOBALS['test_customized_calendar_nonces'] );
+}
+
+function apply_filters( string $hook, $value, string $action ) {
+	check( 'nonce_life' === $hook && '_view_rest' === $action, 'Read the nonce lifetime for the calendar action.' );
+	return $GLOBALS['test_calendar_nonce_life'] ?? $value;
+}
+
+function wp_json_encode( array $data ): string {
+	return json_encode( $data );
+}
+
+class Synthetic_Calendar_Endpoint {
+	const NONCE_ACTION = '_view_rest';
+
+	public static function get_rest_nonces(): array {
+		return array( 'tvn1' => '12345abcde', 'tvn2' => '' );
+	}
+}
+
 function cached_body( array $request ): ?string {
 	ob_start();
 	$hit  = serve_entry( $request );
@@ -45,6 +70,7 @@ define( 'ABSPATH', $fixture . '/wordpress/' );
 define( 'TADL_PAGE_CACHE_DIR', $fixture . '/cache' );
 define( 'WP_DEBUG', false );
 define( 'WP_DEBUG_DISPLAY', false );
+define( 'DAY_IN_SECONDS', 86400 );
 require __DIR__ . '/../includes/runtime.php';
 
 try {
@@ -129,7 +155,36 @@ try {
 	check( ! eligible_html( '{"value":"json"}' ), 'Non-HTML bodies must bypass caching.' );
 
 	$body = '<!doctype html><title>Library</title>';
+	$calendar_nonce = "<script data-js='tribe-events-view-nonce-data' type='application/json'>{\"tvn1\":\"12345abcde\",\"tvn2\":\"\"}</script>";
+	check( ! eligible_html( $body . $calendar_nonce ), 'The calendar exception requires the upstream plugin.' );
+	class_alias( Synthetic_Calendar_Endpoint::class, 'Tribe\Events\Views\V2\Rest_Endpoint' );
+	$GLOBALS['test_calendar_nonce_life'] = 60;
+	$before = time();
+	check( eligible_html( $body . $calendar_nonce, $reason, $deadline ), 'The exact fresh guest calendar markup is eligible.' );
+	check( $deadline >= $before + 29 && $deadline <= time() + 29, 'The cache deadline leaves a margin before the guest nonce can expire.' );
+	foreach ( array(
+		str_replace( '12345abcde', '12345abcdf', $calendar_nonce ),
+		str_replace( '"tvn2":""', '"tvn2":"12345abcde"', $calendar_nonce ),
+		str_replace( '"tvn2":""', '"tvn2":"","extra":true', $calendar_nonce ),
+		str_replace( 'type=', 'nonce="example" type=', $calendar_nonce ),
+		$calendar_nonce . '<input name="_wpnonce" value="synthetic">',
+		$calendar_nonce . '<script>window.calendar={"tvn1":"private-nonce-example"};</script>',
+		$calendar_nonce . '<form method="post"></form>',
+	) as $uncacheable ) {
+		check( ! eligible_html( $body . $uncacheable ), 'Only the known public calendar tag can pass the nonce check.' );
+	}
+	$GLOBALS['test_user_id'] = 1;
+	check( ! eligible_html( $body . $calendar_nonce ), 'Do not reuse calendar tokens for signed-in users.' );
+	unset( $GLOBALS['test_user_id'] );
+	$GLOBALS['test_customized_calendar_nonces'] = true;
+	check( ! eligible_html( $body . $calendar_nonce ), 'Do not cache calendar nonces supplied through a custom generator filter.' );
+	unset( $GLOBALS['test_customized_calendar_nonces'] );
+
 	$file = entry_path( $directory, $request['slot'] );
+	check( 'stored' === write_entry( $request + array( 'expires_by' => $deadline ), $html, $body . $calendar_nonce ), 'A matching calendar payload should be stored intact.' );
+	check( $deadline === stored_entry_metadata( $file )['expires'], 'The entry must expire before its calendar nonce regardless of configured TTL.' );
+	check( $body . $calendar_nonce === cached_body( $request ), 'A hit should deliver the unchanged calendar markup and token.' );
+	check( 'page_token' === write_entry( $request + array( 'expires_by' => time() - 1 ), $html, $body . $calendar_nonce ), 'A render past the deadline must remain uncached.' );
 	check( 'stored' === write_entry( $request, $html, $body ), 'A successful write should report that the page was stored.' );
 	$original = file_get_contents( $file );
 	check( false !== strpos( $original, $body ), 'Rendered HTML should be stored as data.' );
@@ -154,9 +209,9 @@ try {
 	check( null !== cache_request_target( '/library/about/', array_replace( $state, array( 'root' => '/library/' ) ) ), 'All mode accepts public paths inside the home subdirectory.' );
 	check( null !== request_to_cache(), 'All mode should allow a clean path.' );
 
-	check( save_state( $directory, $all + array( 'cache_query' => true, 'query_names' => array( 'view', 'filter', 'preview', 'PHPSESSID' ) ) ), 'Public query name settings should be retained.' );
+	check( save_state( $directory, $all + array( 'cache_query' => true, 'query_names' => array( 'view', 'filter', 'preview', 'PHPSESSID', 'tvn1', 'tvn2' ) ) ), 'Public query name settings should be retained.' );
 	$state = read_state( $directory );
-	foreach ( array( 'preview=yes', 'PHPSESSID=synthetic', '_wpnonce=example', 's=library', 'filter=bad%0Dvalue', 'View=list', 'view=a&view=b', 'view[]=', 'view', 'view=a;unknown=b' ) as $query ) {
+	foreach ( array( 'preview=yes', 'PHPSESSID=synthetic', '_wpnonce=example', 's=library', 'tvn1=synthetic', 'tvn2=synthetic', 'filter=bad%0Dvalue', 'View=list', 'view=a&view=b', 'view[]=', 'view', 'view=a;unknown=b' ) as $query ) {
 		check( null === cache_request_target( '/books/?' . $query, $state, $reason ) && 'query_unapproved' === $reason['code'], 'Sensitive, ambiguous, or unapproved queries stay dynamic.' );
 	}
 	$pages = array(

@@ -9,7 +9,7 @@ function enqueue_page_picker( string $hook ): void {
 		return;
 	}
 	$plugin  = dirname( __DIR__ ) . '/tadl-page-cache.php';
-	$version = '0.4.0';
+	$version = '0.4.1';
 	wp_enqueue_style( 'tadl-page-cache-picker', plugins_url( 'assets/page-picker.css', $plugin ), array(), $version );
 	wp_enqueue_script( 'tadl-page-cache-picker', plugins_url( 'assets/page-picker.js', $plugin ), array(), $version, true );
 	wp_localize_script( 'tadl-page-cache-picker', 'tadlPageCachePicker', array(
