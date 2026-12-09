@@ -9,15 +9,16 @@ Install and activate [TADL Site Versions](https://wordpress.tools.tadl.org/plugi
 ## Enable the page cache
 
 1. Create a private cache directory outside the web document root. Give the PHP user write access. Use a separate directory for each WordPress installation. The plugin creates a private subdirectory for its cache files.
-2. Add the following settings to `wp-config.php` above the line that loads `wp-settings.php`. Use your actual private cache directory and edit an existing `WP_CACHE` definition in place.
+2. Set the private cache directory in `wp-config.php` above the line that loads `wp-settings.php`.
 
    ```php
-   define( 'WP_CACHE', true );
    define( 'TADL_PAGE_CACHE_DIR', '/var/cache/example-wordpress' );
    ```
 
 3. Open **Settings → TADL Page Cache**. Choose **All public pages** to cache eligible pages as people visit them. Enter exact paths to exclude pages that need to stay dynamic, such as `/events/`. Choose **Selected pages** to build a list using the page picker, **Add homepage**, or **Add exact path**. Use the canonical trailing slash when entering a path.
 4. Leave the lifetime at 120 seconds for an initial trial, then choose **Enable page cache**. WordPress must be able to write `wp-content/advanced-cache.php`. If another plugin already owns that drop-in, disable its page cache and follow its removal instructions first.
+
+**Enable page cache** adds `define( 'WP_CACHE', true );` to a standard writable `wp-config.php` in the WordPress installation when the setting is missing and the cache is on the same filesystem. If the site has an explicit disabled `WP_CACHE` setting, a host-managed config, or restricted file permissions, set it to `true` through your usual configuration process before enabling. If the setting disappears from a site with saved cache settings, **Restore page cache** adds it back. Disabling TADL Page Cache leaves the shared `WP_CACHE` setting available for other cache plugins.
 
 Use the site's canonical host and scheme. The cache bypasses requests with cookies, authentication, explicit revalidation, and proxy rewrite or forwarding headers. Responses with private cache headers, cookies, unexpected headers, or a detected form token stay dynamic. Verify public pages with the theme and plugins that will serve them.
 
@@ -42,6 +43,8 @@ curl -sS -D - -o /dev/null https://example.org/about/
 ```
 
 `X-TADL-Page-Cache: MISS` means WordPress rendered the page. A repeated `MISS` can mean the result was ineligible for storage. `HIT` means the HTML came from disk. A missing header can indicate a bypass. Opening the page while signed in will use WordPress directly.
+
+WordPress Site Health recognizes `X-TADL-Page-Cache: HIT` on its homepage checks.
 
 ## Freshness and rollback
 

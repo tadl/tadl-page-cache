@@ -4,7 +4,7 @@ Serve public pages from a small disk cache. See [setup and testing](USAGE.md).
 
 ## Development
 
-Run `php tests/runtime.php`, `php tests/contents.php`, `php tests/probe.php`, and `php tests/tester.php`. Lint the PHP files. Install the catalog ZIP in a disposable WordPress site and check the first request, the subsequent cache hit, signed-in and cookie-bearing requests, and the first request after an edit. Check both cache scopes, exact exclusions, and distinct cache entries for approved query variants. Test the Contents panel and Cache tester using a local server that can answer a second request while the settings page is waiting.
+Run `php tests/runtime.php`, `php tests/contents.php`, `php tests/probe.php`, `php tests/tester.php`, and `php tests/wp-config.php`. Lint the PHP files. Install the catalog ZIP in a disposable WordPress site and check the first request, the subsequent cache hit, signed-in and cookie-bearing requests, and the first request after an edit. Check both cache scopes, exact exclusions, and distinct cache entries for approved query variants. Test the Contents panel, Cache tester, and Site Health using a local server that can answer a second request while the settings page is waiting.
 
 The installed `advanced-cache.php` is a stable loader. Keep it compatible across upgrades and put runtime changes in `includes/runtime.php` and `includes/store.php`. The plugin compares the loader byte for byte before managing its installed copy. Keep package paths, version fields, and the changelog in sync. See the [TADL WordPress development guide](https://github.com/tadl/TADLWordpress/blob/main/AGENTS.md).
 

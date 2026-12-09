@@ -2,7 +2,7 @@
 /**
  * Plugin Name:       TADL Page Cache
  * Description:       Serve public pages from a bounded disk cache.
- * Version:           0.4.1
+ * Version:           0.5.0
  * Requires at least: 6.5
  * Requires PHP:      7.4
  * Requires Plugins:  tadl-site-versions
@@ -32,6 +32,13 @@ add_action( 'admin_menu', static function (): void {
 } );
 add_action( 'admin_post_tadl_page_cache', '\TADL\PageCache\handle_settings' );
 register_deactivation_hook( __FILE__, '\TADL\PageCache\disable' );
+
+add_filter( 'site_status_page_cache_supported_cache_headers', static function ( array $headers ): array {
+	$headers['x-tadl-page-cache'] = static function ( $value ): bool {
+		return 'HIT' === $value;
+	};
+	return $headers;
+} );
 
 add_action( 'wp_after_insert_post', static function ( $post_id, $post, $update, $previous ): void {
 	if ( 'revision' !== $post->post_type && ( 'publish' === $post->post_status || ( $previous && 'publish' === $previous->post_status ) ) ) {
