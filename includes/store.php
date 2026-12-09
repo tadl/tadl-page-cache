@@ -12,27 +12,95 @@ const MAX_BODY     = 512 * 1024;
 const MAX_METADATA = 12 * 1024;
 const MAX_SETTINGS = 80 * 1024;
 
-function cache_directory( bool $create = false ): ?string {
-	if ( ! defined( 'TADL_PAGE_CACHE_DIR' ) || ! is_string( TADL_PAGE_CACHE_DIR ) || '/' !== substr( TADL_PAGE_CACHE_DIR, 0, 1 ) ) {
+function cache_base_directory( ?string $requested_base = null ): ?string {
+	$location = cache_storage_location( true, $requested_base );
+	return null === $location ? null : dirname( $location['directory'] );
+}
+
+function cache_directory( bool $create = false, ?string $requested_base = null ): ?string {
+	$location = cache_storage_location( $create, $requested_base );
+	if ( null === $location ) {
 		return null;
 	}
+	$directory = $location['directory'];
+	if ( $location['exists'] ) {
+		return $directory;
+	}
+	@mkdir( $directory, 0700 );
+	clearstatcache();
+	return private_cache_directory( @lstat( $directory ), $location['device'] ) ? $directory : null;
+}
+
+/** Find the earlier automatic location after an administrator configures an explicit base. */
+function automatic_cache_directory(): ?string {
+	$location = cache_storage_location( false, null, true );
+	return $location['directory'] ?? null;
+}
+
+/** Find an existing site directory before choosing where a new one could be created. */
+function cache_storage_location( bool $allow_new, ?string $requested_base, bool $automatic_only = false ): ?array {
 	$root = realpath( ABSPATH );
-	$base = realpath( TADL_PAGE_CACHE_DIR );
-	if ( false === $root || false === $base || '/' === $base || ! is_dir( $base ) ) {
+	if ( false === $root || '/' === $root || '/' !== $root[0] ) {
 		return null;
 	}
 	$document_root = ! empty( $_SERVER['DOCUMENT_ROOT'] ) ? realpath( $_SERVER['DOCUMENT_ROOT'] ) : false;
-	foreach ( array_filter( array( $root, $document_root ) ) as $web_root ) {
-		if ( 0 === strpos( $base . '/', rtrim( $web_root, '/' ) . '/' ) ) {
+	$web_roots     = array_filter( array( $root, $document_root ) );
+	$configured    = ! $automatic_only && defined( 'TADL_PAGE_CACHE_DIR' );
+	$explicit      = $configured ? TADL_PAGE_CACHE_DIR : $requested_base;
+	$automatic     = $automatic_only || ( ! $configured && null === $explicit );
+	$device        = null;
+	if ( $automatic ) {
+		$device = @stat( $root )['dev'] ?? null;
+		if ( null === $device ) {
 			return null;
 		}
+		$bases = array( '/var/cache/wordpress' );
+		for ( $parent = dirname( $root ); '/' !== $parent; $parent = dirname( $parent ) ) {
+			$bases[] = $parent;
+		}
+		$bases[] = '/var/tmp';
+	} elseif ( is_string( $explicit ) && '/' === substr( $explicit, 0, 1 ) && false === strpos( $explicit, "\0" ) ) {
+		$bases = array( $explicit );
+	} else {
+		return null;
 	}
 
-	$directory = $base . '/site-' . substr( hash( 'sha256', $root ), 0, 24 );
-	if ( $create && ! is_dir( $directory ) ) {
-		@mkdir( $directory, 0700 );
+	$name      = ( $automatic ? 'tadl-page-cache-' : 'site-' ) . substr( hash( 'sha256', $root ), 0, 24 );
+	$available = null;
+	foreach ( $bases as $base ) {
+		$base = @realpath( $base );
+		if ( false === $base || '/' === $base ) {
+			continue;
+		}
+		foreach ( $web_roots as $web_root ) {
+			if ( 0 === strpos( $base . '/', rtrim( $web_root, '/' ) . '/' ) ) {
+				continue 2;
+			}
+		}
+		$stat = @stat( $base );
+		if ( false === $stat || 0040000 !== ( $stat['mode'] & 0170000 ) ) {
+			continue;
+		}
+		if ( ( $automatic && $device !== $stat['dev'] ) || ( ! $configured && ( $stat['mode'] & 0022 ) && ! ( $stat['mode'] & 01000 ) ) ) {
+			continue;
+		}
+		$directory = $base . '/' . $name;
+		$child     = @lstat( $directory );
+		if ( private_cache_directory( $child, $device ) ) {
+			return array( 'directory' => $directory, 'device' => $device, 'exists' => true );
+		}
+		if ( false === $child && $allow_new && null === $available && is_writable( $base ) ) {
+			$available = array( 'directory' => $directory, 'device' => $device, 'exists' => false );
+		}
 	}
-	return ! is_link( $directory ) && is_dir( $directory ) && 0 === ( fileperms( $directory ) & 0077 ) ? $directory : null;
+	return $available;
+}
+
+/** lstat keeps symlinks from being accepted as private cache directories. */
+function private_cache_directory( $stat, ?int $device ): bool {
+	return false !== $stat && 0040700 === ( $stat['mode'] & 0170777 ) &&
+		( null === $device || $device === $stat['dev'] ) &&
+		( ! function_exists( 'posix_geteuid' ) || posix_geteuid() === $stat['uid'] );
 }
 
 function valid_path( string $path ): bool {

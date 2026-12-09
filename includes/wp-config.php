@@ -3,27 +3,57 @@
 namespace TADL\PageCache;
 
 const MAX_WP_CONFIG = 128 * 1024;
+const MANAGED_WP_CACHE_LINE = "define( 'WP_CACHE', true ); // TADL Page Cache";
 
-function wp_cache_config_status(): string {
-	if ( defined( 'WP_CACHE' ) && WP_CACHE ) {
+function wp_cache_config_status( ?string $requested_base = null ): string {
+	if ( null === $requested_base && defined( 'WP_CACHE' ) && WP_CACHE ) {
 		return 'ready';
 	}
-	$base = defined( 'TADL_PAGE_CACHE_DIR' ) && is_string( TADL_PAGE_CACHE_DIR ) ? realpath( TADL_PAGE_CACHE_DIR ) : false;
-	return false !== $base && null !== editable_wp_cache_config( $base ) ? 'editable' : 'manual';
+	if ( null !== $requested_base && defined( 'TADL_PAGE_CACHE_DIR' ) ) {
+		return 'manual';
+	}
+	$base = cache_base_directory( $requested_base );
+	if ( null === $base ) {
+		return 'manual';
+	}
+	$stage = cache_directory( false, $requested_base ) ?? $base;
+	return null !== wp_cache_config_plan( $stage, null === $requested_base ? null : $base ) ? 'editable' : 'manual';
 }
 
-function ensure_wp_cache( string $directory ): bool {
-	if ( defined( 'WP_CACHE' ) && WP_CACHE ) {
+function ensure_wp_cache( string $directory, ?string $requested_base = null ): bool {
+	if ( null === $requested_base && defined( 'WP_CACHE' ) && WP_CACHE ) {
 		return true;
 	}
-	if ( cache_directory() !== $directory ) {
+	if ( ( null !== $requested_base && defined( 'TADL_PAGE_CACHE_DIR' ) ) || cache_directory( false, $requested_base ) !== $directory ) {
 		return false;
 	}
-	$config = editable_wp_cache_config( $directory );
+	$base = cache_base_directory( $requested_base );
+	if ( null === $base || dirname( $directory ) !== $base ) {
+		return false;
+	}
+	$config = wp_cache_config_plan( $directory, null === $requested_base ? null : $base );
 	return null !== $config && write_wp_cache_config( $config, $directory );
 }
 
-function editable_wp_cache_config( string $staging_directory ): ?array {
+function wp_cache_config_plan( string $staging_directory, ?string $requested_base ): ?array {
+	return editable_wp_cache_config( $staging_directory, static function ( string $source ) use ( $requested_base ): ?string {
+		return wp_cache_config_source( $source, ! defined( 'WP_CACHE' ) || ! WP_CACHE, $requested_base );
+	} );
+}
+
+/** Called only from uninstall. Unmarked settings belong to the site. */
+function remove_managed_cache_config( string $directory, bool $remove_wp_cache = true ): bool {
+	if ( cache_directory() !== $directory ) {
+		return false;
+	}
+	$config = editable_wp_cache_config( $directory, static function ( string $source ) use ( $remove_wp_cache ): ?string {
+		$base = defined( 'TADL_PAGE_CACHE_DIR' ) && is_string( TADL_PAGE_CACHE_DIR ) ? TADL_PAGE_CACHE_DIR : null;
+		return wp_cache_config_without_managed_lines( $source, $remove_wp_cache, $base );
+	} );
+	return null !== $config && write_wp_cache_config( $config, $directory );
+}
+
+function editable_wp_cache_config( string $staging_directory, ?callable $rewrite = null ): ?array {
 	if ( ! defined( 'ABSPATH' ) || ! function_exists( 'wp_is_file_mod_allowed' ) || ! wp_is_file_mod_allowed( 'tadl_page_cache_config' ) ||
 		! in_array( ini_get( 'auto_prepend_file' ), array( '', 'none', false ), true ) ) {
 		return null;
@@ -53,7 +83,7 @@ function editable_wp_cache_config( string $staging_directory ): ?array {
 		$target['dev'] !== $stage['dev'] || $target['dev'] !== $source['stat']['dev'] || ! wp_config_ownership_allowed( $source['stat'] ) ) {
 		return null;
 	}
-	$updated = wp_cache_config_source( $source['bytes'] );
+	$updated = null === $rewrite ? wp_cache_config_source( $source['bytes'] ) : $rewrite( $source['bytes'] );
 	if ( null === $updated ) {
 		return null;
 	}
@@ -61,9 +91,10 @@ function editable_wp_cache_config( string $staging_directory ): ?array {
 }
 
 /** Only edit a conventional config with a single, unconditional WordPress bootstrap. */
-function wp_cache_config_source( string $source ): ?string {
+function wp_cache_config_source( string $source, bool $add_wp_cache = true, ?string $requested_base = null ): ?string {
+	$lines  = wp_cache_managed_lines( $add_wp_cache, $requested_base );
 	$tokens = wp_config_tokens( $source );
-	if ( null === $tokens || T_OPEN_TAG !== ( $tokens[0][0] ?? null ) ) {
+	if ( ! $lines || null === $tokens || T_OPEN_TAG !== ( $tokens[0][0] ?? null ) ) {
 		return null;
 	}
 	$code   = array();
@@ -86,7 +117,7 @@ function wp_cache_config_source( string $source ): ?string {
 		}
 		$offset += strlen( $text );
 	}
-	$offset = wp_cache_bootstrap_offset( $code );
+	$offset = wp_cache_bootstrap_offset( $code, array_keys( $lines ) );
 	if ( null === $offset ) {
 		return null;
 	}
@@ -96,8 +127,60 @@ function wp_cache_config_source( string $source ): ?string {
 	}
 	$break = $newline > 0 && "\r" === $source[ $newline - 1 ] ? "\r\n" : "\n";
 	$line  = $newline + 1;
-	$updated = substr_replace( $source, "define( 'WP_CACHE', true );" . $break, $line, 0 );
+	$updated = substr_replace( $source, implode( $break, $lines ) . $break, $line, 0 );
 	return null === wp_config_tokens( $updated ) ? null : $updated;
+}
+
+function wp_cache_managed_lines( bool $include_wp_cache, ?string $base ): array {
+	$lines = $include_wp_cache ? array( 'WP_CACHE' => MANAGED_WP_CACHE_LINE ) : array();
+	if ( null !== $base ) {
+		if ( '/' !== substr( $base, 0, 1 ) || preg_match( '/[\x00-\x1f\x7f]/', $base ) ) {
+			return array();
+		}
+		$lines['TADL_PAGE_CACHE_DIR'] = "define( 'TADL_PAGE_CACHE_DIR', " . var_export( $base, true ) . ' ); // TADL Page Cache';
+	}
+	return $lines;
+}
+
+function wp_cache_config_without_managed_lines( string $source, bool $remove_wp_cache = true, ?string $configured_base = null ): ?string {
+	$tokens = wp_config_tokens( $source );
+	if ( null === $tokens ) {
+		return null;
+	}
+	$ranges  = array();
+	$removed = array();
+	foreach ( wp_cache_managed_lines( $remove_wp_cache, $configured_base ) as $symbol => $line ) {
+		$count = preg_match_all( '~^' . preg_quote( $line, '~' ) . '\r?\n~m', $source, $matches, PREG_OFFSET_CAPTURE );
+		if ( false === $count || $count > 1 ) {
+			return null;
+		}
+		if ( 1 === $count ) {
+			list( $match, $start ) = $matches[0][0];
+			$ranges[ $start ]      = strlen( $match );
+			$removed[ $symbol ]    = true;
+		}
+	}
+	if ( ! $ranges ) {
+		return null;
+	}
+	$found  = 0;
+	$offset = 0;
+	foreach ( $tokens as $token ) {
+		// Identical text inside a comment or a multiline literal is not an owned definition.
+		if ( isset( $ranges[ $offset ] ) && is_array( $token ) && T_STRING === $token[0] && 'define' === $token[1] ) {
+			++$found;
+		}
+		$offset += strlen( is_array( $token ) ? $token[1] : $token );
+	}
+	if ( $found !== count( $ranges ) ) {
+		return null;
+	}
+	krsort( $ranges, SORT_NUMERIC );
+	foreach ( $ranges as $start => $length ) {
+		$source = substr_replace( $source, '', $start, $length );
+	}
+	$base = isset( $removed['TADL_PAGE_CACHE_DIR'] ) ? $configured_base : null;
+	return null !== wp_cache_config_source( $source, isset( $removed['WP_CACHE'] ), $base ) ? $source : null;
 }
 
 function wp_config_tokens( string $source ): ?array {
@@ -111,7 +194,7 @@ function wp_config_tokens( string $source ): ?array {
 	}
 }
 
-function wp_cache_bootstrap_offset( array $code ): ?int {
+function wp_cache_bootstrap_offset( array $code, array $reserved_names ): ?int {
 	$unsupported = array(
 		T_EVAL, T_INCLUDE, T_INCLUDE_ONCE, T_FUNCTION, T_FN, T_CLASS, T_INTERFACE, T_TRAIT, T_USE,
 		T_NAMESPACE, T_NS_SEPARATOR, T_NEW, T_OBJECT_OPERATOR, T_DOUBLE_COLON, T_GOTO, T_EXIT,
@@ -121,10 +204,11 @@ function wp_cache_bootstrap_offset( array $code ): ?int {
 	if ( defined( 'T_NAME_QUALIFIED' ) ) {
 		$function_ids = array_merge( $function_ids, array( T_NAME_QUALIFIED, T_NAME_FULLY_QUALIFIED, T_NAME_RELATIVE ) );
 	}
-	$depth = 0;
+	$reserved = '/\b(?:' . implode( '|', $reserved_names ) . ')\b/i';
+	$depth    = 0;
 	foreach ( $code as $index => list( $id, $text, $offset ) ) {
 		// Conditional or managed definitions are as intentional as literal false.
-		if ( in_array( $id, $unsupported, true ) || '?->' === $text || preg_match( '/\bWP_CACHE\b/i', $text ) ) {
+		if ( in_array( $id, $unsupported, true ) || '?->' === $text || preg_match( $reserved, $text ) ) {
 			return null;
 		}
 		if ( T_REQUIRE === $id || T_REQUIRE_ONCE === $id ) {
@@ -256,7 +340,7 @@ function write_wp_cache_config( array $config, string $directory ): bool {
 		if ( null === $staged || $staged['uid'] !== $original['uid'] || $staged['gid'] !== $original['gid'] || $staged['mode'] !== $original['mode'] ) {
 			return false;
 		}
-		// Another tool may have edited or replaced the file while we were preparing the insertion.
+		// Another tool may have edited or replaced the file while we were preparing the change.
 		if ( $config['target'] !== wp_config_identity( dirname( $config['file'] ), true ) || $config['source'] !== wp_config_snapshot( $config['file'] ) ||
 			$config['stage'] !== wp_config_identity( $directory, true ) || ! @rename( $draft, $config['file'] ) ) {
 			return false;

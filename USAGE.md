@@ -8,17 +8,11 @@ Install and activate [TADL Site Versions](https://wordpress.tools.tadl.org/plugi
 
 ## Enable the page cache
 
-1. Create a private cache directory outside the web document root. Give the PHP user write access. Use a separate directory for each WordPress installation. The plugin creates a private subdirectory for its cache files.
-2. Set the private cache directory in `wp-config.php` above the line that loads `wp-settings.php`.
+1. Open **Settings → TADL Page Cache**. Leave **Cache directory** blank for automatic storage, or enter an existing writable directory outside the web root. The plugin creates a private subdirectory for this installation. A `TADL_PAGE_CACHE_DIR` setting already in `wp-config.php` takes precedence.
+2. Choose **All public pages** to cache eligible pages as people visit them. Enter exact paths to exclude pages that need to stay dynamic. Choose **Selected pages** to build a list using the page picker, **Add homepage**, or **Add exact path**. Use the canonical trailing slash when entering a path.
+3. Leave the lifetime at 120 seconds for an initial trial, then choose **Enable page cache**. WordPress must be able to write `wp-content/advanced-cache.php`. If another plugin already owns that drop-in, disable its page cache and follow its removal instructions first.
 
-   ```php
-   define( 'TADL_PAGE_CACHE_DIR', '/var/cache/example-wordpress' );
-   ```
-
-3. Open **Settings → TADL Page Cache**. Choose **All public pages** to cache eligible pages as people visit them. Enter exact paths to exclude pages that need to stay dynamic, such as `/events/`. Choose **Selected pages** to build a list using the page picker, **Add homepage**, or **Add exact path**. Use the canonical trailing slash when entering a path.
-4. Leave the lifetime at 120 seconds for an initial trial, then choose **Enable page cache**. WordPress must be able to write `wp-content/advanced-cache.php`. If another plugin already owns that drop-in, disable its page cache and follow its removal instructions first.
-
-**Enable page cache** adds `define( 'WP_CACHE', true );` to a standard writable `wp-config.php` in the WordPress installation when the setting is missing and the cache is on the same filesystem. If the site has an explicit disabled `WP_CACHE` setting, a host-managed config, or restricted file permissions, set it to `true` through your usual configuration process before enabling. If the setting disappears from a site with saved cache settings, **Restore page cache** adds it back. Disabling TADL Page Cache leaves the shared `WP_CACHE` setting available for other cache plugins.
+**Enable page cache** adds a missing `WP_CACHE` setting and records any directory entered in Settings in a standard writable `wp-config.php`. Automatic edits require private staging on the same filesystem. Sites with host-managed or read-only configuration can set `WP_CACHE` to `true` and optionally set `TADL_PAGE_CACHE_DIR` through their usual configuration process. If `WP_CACHE` disappears from a site with saved cache settings, choose **Restore page cache**.
 
 Use the site's canonical host and scheme. The cache bypasses requests with cookies, authentication, explicit revalidation, and proxy rewrite or forwarding headers. Responses with private cache headers, cookies, unexpected headers, or a detected form token stay dynamic. Verify public pages with the theme and plugins that will serve them.
 
@@ -53,6 +47,10 @@ Publishing, editing public content, and changing common display settings clears 
 If the dashboard is unavailable, add `define( 'TADL_PAGE_CACHE_DISABLED', true );` in `wp-config.php` above `wp-settings.php` to bypass the cache immediately. Clear the cache before removing that line.
 
 You can save up to 64 selected or excluded paths. Each installation retains up to 64 cached entries at a time, including query variants. Each stored HTML body is capped at 512 KiB. The maximum lifetime is five minutes. All entries share an approximately 33 MiB disk budget per installation, with room for one temporary write. Keep existing WordPress cron scheduling in place.
+
+## Uninstall
+
+Under **Plugins → Installed Plugins**, deactivate TADL Page Cache, then choose **Delete**. WordPress runs the plugin's cleanup for its drop-in and private cache files. On writable supported configurations, it also removes the exact marked `wp-config.php` entries the plugin added. Existing unmarked settings and custom base directories stay in place. If another page-cache drop-in is present, cleanup preserves `WP_CACHE`.
 
 ## Updates
 

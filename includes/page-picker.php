@@ -9,7 +9,7 @@ function enqueue_page_picker( string $hook ): void {
 		return;
 	}
 	$plugin  = dirname( __DIR__ ) . '/tadl-page-cache.php';
-	$version = '0.5.0';
+	$version = '0.6.0';
 	wp_enqueue_style( 'tadl-page-cache-picker', plugins_url( 'assets/page-picker.css', $plugin ), array(), $version );
 	wp_enqueue_script( 'tadl-page-cache-picker', plugins_url( 'assets/page-picker.js', $plugin ), array(), $version, true );
 	wp_localize_script( 'tadl-page-cache-picker', 'tadlPageCachePicker', array(
@@ -57,7 +57,9 @@ function render_page_picker( array $paths, string $homepage, bool $exclusions = 
 				<label for="<?php echo esc_attr( $search ); ?>"><?php esc_html_e( 'Search pages', 'tadl-page-cache' ); ?></label>
 				<input type="search" id="<?php echo esc_attr( $search ); ?>" data-cache-search class="regular-text" autocomplete="off" maxlength="120" placeholder="<?php esc_attr_e( 'Page title or slug', 'tadl-page-cache' ); ?>" aria-describedby="<?php echo esc_attr( $help ); ?>">
 			</div>
-			<button type="button" class="button" data-add-homepage><?php echo $exclusions ? esc_html__( 'Exclude homepage', 'tadl-page-cache' ) : esc_html__( 'Add homepage', 'tadl-page-cache' ); ?></button>
+			<?php if ( ! $exclusions ) : ?>
+				<button type="button" class="button" data-add-homepage><?php esc_html_e( 'Add homepage', 'tadl-page-cache' ); ?></button>
+			<?php endif; ?>
 		</div>
 		<p class="description" id="<?php echo esc_attr( $help ); ?>"><?php echo $exclusions ? esc_html__( 'Leave this list empty to cache every eligible page.', 'tadl-page-cache' ) : esc_html__( 'Choose pages that show the same content to all signed-out visitors.', 'tadl-page-cache' ); ?></p>
 		<p class="description tadl-page-picker-status" data-search-status role="status"></p>

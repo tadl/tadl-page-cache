@@ -2,7 +2,7 @@
 Requires at least: 6.5
 Requires PHP: 7.4
 Tested up to: 7.2
-Stable tag: 0.5.0
+Stable tag: 0.6.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -13,6 +13,11 @@ Serve public pages from a bounded disk cache.
 For setup and instructions, visit https://wordpress.tools.tadl.org/plugins/tadl-page-cache.
 
 == Changelog ==
+
+= 0.6.0 =
+* Set up private cache storage automatically or use an existing directory picked in Settings.
+* Clean up owned cache files and marked configuration entries when WordPress deletes the plugin.
+* Keep homepage exclusion in the regular path and Contents controls.
 
 = 0.5.0 =
 * Add the missing WP_CACHE setting on enable when the local wp-config.php can be safely updated.

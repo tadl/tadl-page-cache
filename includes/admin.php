@@ -4,75 +4,16 @@ namespace TADL\PageCache;
 
 require_once __DIR__ . '/cache-policy.php';
 require_once __DIR__ . '/contents.php';
+require_once __DIR__ . '/lifecycle.php';
 require_once __DIR__ . '/page-picker.php';
 require_once __DIR__ . '/page-search.php';
 require_once __DIR__ . '/tester-admin.php';
-require_once __DIR__ . '/wp-config.php';
 
 const SETTINGS_SLUG = 'tadl-page-cache';
 
 add_action( 'admin_bar_menu', __NAMESPACE__ . '\\add_toolbar_button', 90 );
 add_action( 'admin_enqueue_scripts', __NAMESPACE__ . '\\enqueue_toolbar_styles' );
 add_action( 'wp_enqueue_scripts', __NAMESPACE__ . '\\enqueue_toolbar_styles' );
-
-function drop_in_path(): string {
-	return WP_CONTENT_DIR . '/advanced-cache.php';
-}
-
-function owns_drop_in(): bool {
-	$file = drop_in_path();
-	return ! is_link( $file ) && is_file( $file ) &&
-		@file_get_contents( $file, false, null, 0, 4096 ) === file_get_contents( __DIR__ . '/advanced-cache.php' );
-}
-
-function install_drop_in(): bool {
-	$target = drop_in_path();
-	if ( is_link( $target ) || file_exists( $target ) ) {
-		return owns_drop_in();
-	}
-	$runtime = WP_PLUGIN_DIR . '/tadl-page-cache/includes/runtime.php';
-	if ( realpath( $runtime ) !== realpath( __DIR__ . '/runtime.php' ) ) {
-		return false;
-	}
-	$source = file_get_contents( __DIR__ . '/advanced-cache.php' );
-	$staged = @tempnam( WP_CONTENT_DIR, '.tadl-page-cache-' );
-	if ( false === $source || false === $staged ) {
-		return false;
-	}
-	try {
-		// A hard link publishes the complete file only if no other drop-in owns this path.
-		return strlen( $source ) === @file_put_contents( $staged, $source ) &&
-			@chmod( $staged, 0644 ) && @link( $staged, $target );
-	} finally {
-		@unlink( $staged );
-	}
-}
-
-function remove_drop_in(): bool {
-	return ! owns_drop_in() || @unlink( drop_in_path() );
-}
-
-function disable(): bool {
-	$directory = cache_directory();
-	if ( null === $directory ) {
-		return remove_drop_in();
-	}
-	$disabled = lock_cache( $directory, static function () use ( $directory ): bool {
-		$disabled = ! is_file( $directory . '/settings.json' ) || @unlink( $directory . '/settings.json' );
-		if ( $disabled ) {
-			@unlink( $directory . '/settings.json.tmp' );
-			for ( $slot = 0; $slot < MAX_PATHS; ++$slot ) {
-				@unlink( entry_path( $directory, $slot ) );
-				@unlink( entry_path( $directory, $slot ) . '.tmp' );
-			}
-		}
-		return remove_drop_in() && $disabled;
-	} );
-	if ( ! $disabled ) {
-		remove_drop_in();
-	}
-	return $disabled;
-}
 
 function site_url_parts(): ?array {
 	$home = wp_parse_url( get_option( 'home' ) );
@@ -143,21 +84,37 @@ function settings_path_list( string $paths, string $root ): ?array {
 	return $list;
 }
 
-function enable( array $state, ?string &$failure = null ): bool {
+function enable( array $state, ?string &$failure = null, ?string $requested_base = null ): bool {
 	$failure = 'error';
+	return lock_cache_lifecycle( static function () use ( $state, &$failure, $requested_base ): bool {
+		return enable_site_cache( $state, $failure, $requested_base );
+	} );
+}
+
+function enable_site_cache( array $state, string &$failure, ?string $requested_base ): bool {
 	if ( is_multisite() || ( defined( 'TADL_PAGE_CACHE_DISABLED' ) && TADL_PAGE_CACHE_DISABLED ) ) {
 		return false;
 	}
-	$needs_config = ! WP_CACHE;
-	if ( $needs_config && 'editable' !== wp_cache_config_status() ) {
+	if ( null !== $requested_base ) {
+		$base = defined( 'TADL_PAGE_CACHE_DIR' ) ? null : cache_base_directory( $requested_base );
+		if ( null === $base || ! is_writable( $base ) ) {
+			$failure = 'storage';
+			return false;
+		}
+		$requested_base = $base;
+	}
+	$needs_config = ! WP_CACHE || null !== $requested_base;
+	if ( $needs_config && 'editable' !== wp_cache_config_status( $requested_base ) ) {
 		$failure = 'config';
 		return false;
 	}
-	$directory = cache_directory( true );
+	$directory = cache_directory( true, $requested_base );
 	if ( null === $directory ) {
+		$failure = 'storage';
 		return false;
 	}
-	return lock_cache( $directory, static function () use ( $directory, $state, $needs_config, &$failure ): bool {
+	$automatic = null !== $requested_base ? automatic_cache_directory() : null;
+	$enabled   = lock_cache( $directory, static function () use ( $directory, $state, $needs_config, $requested_base, &$failure ): bool {
 		$file     = $directory . '/settings.json';
 		$previous = null;
 		if ( $needs_config && ( file_exists( $file ) || is_link( $file ) ) ) {
@@ -171,7 +128,7 @@ function enable( array $state, ?string &$failure = null ): bool {
 			return false;
 		}
 		$saved = save_state( $directory, $state );
-		if ( $saved && $needs_config && ! ensure_wp_cache( $directory ) ) {
+		if ( $saved && $needs_config && ! ensure_wp_cache( $directory, $requested_base ) ) {
 			// Publish wp-config.php last, so a failed edit can leave all saved options as they were.
 			$restored = null === $previous ? @unlink( $file ) : replace_file( $file, $previous );
 			$failure  = $restored ? 'config' : 'error';
@@ -182,6 +139,10 @@ function enable( array $state, ?string &$failure = null ): bool {
 		}
 		return $saved;
 	} );
+	if ( $enabled && null !== $automatic ) {
+		remove_cache_directory( $automatic );
+	}
+	return $enabled;
 }
 
 function toolbar_available(): bool {
@@ -306,7 +267,7 @@ function settings_page(): void {
 	);
 	$notice    = isset( $_GET['cache_status'] ) && is_string( $_GET['cache_status'] ) ? sanitize_key( wp_unslash( $_GET['cache_status'] ) ) : '';
 	$blocked   = is_multisite() || ( defined( 'TADL_PAGE_CACHE_DISABLED' ) && TADL_PAGE_CACHE_DISABLED ) ||
-		( ( file_exists( drop_in_path() ) || is_link( drop_in_path() ) ) && ! owns_drop_in() ) || ! defined( 'TADL_PAGE_CACHE_DIR' );
+		( ( file_exists( drop_in_path() ) || is_link( drop_in_path() ) ) && ! owns_drop_in() );
 	?>
 	<div class="wrap">
 		<h1><?php esc_html_e( 'TADL Page Cache', 'tadl-page-cache' ); ?></h1>
@@ -341,7 +302,8 @@ function render_settings_notice( string $notice ): void {
 		'off'             => __( 'Page cache disabled.', 'tadl-page-cache' ),
 		'invalid'         => __( 'Check your cache settings. Use a lifetime of 15–300 seconds, exact paths on this site, and approved public parameter names if query caching is enabled.', 'tadl-page-cache' ),
 		'error'           => __( 'The cache settings could not be changed. Check the configuration and file permissions.', 'tadl-page-cache' ),
-		'config'          => __( 'WordPress could not enable WP_CACHE automatically. Check wp-config.php or ask your host to enable it.', 'tadl-page-cache' ),
+		'config'          => __( 'WordPress could not safely update wp-config.php. Review the settings in that file or ask your host to update them.', 'tadl-page-cache' ),
+		'storage'         => __( 'Choose an existing writable cache directory outside the web root.', 'tadl-page-cache' ),
 		'excluded'        => __( 'The selected path now bypasses the page cache. The other cached entries are still available.', 'tadl-page-cache' ),
 		'exclusion_limit' => __( 'The exclusion list is full. Remove an exclusion in Settings before adding another.', 'tadl-page-cache' ),
 		'exclude_error'   => __( 'The path could not be excluded. Check that the cache is enabled and the path is listed in Contents.', 'tadl-page-cache' ),
@@ -354,7 +316,7 @@ function render_settings_notice( string $notice ): void {
 		/* translators: %s: excluded URL path. */
 		$messages['excluded'] = sprintf( __( '%s now bypasses the page cache. The other cached entries are still available.', 'tadl-page-cache' ), $path );
 	}
-	$class = in_array( $notice, array( 'error', 'config', 'invalid', 'exclusion_limit', 'exclude_error' ), true ) ? 'notice-error' : 'notice-success';
+	$class = in_array( $notice, array( 'error', 'config', 'storage', 'invalid', 'exclusion_limit', 'exclude_error' ), true ) ? 'notice-error' : 'notice-success';
 	?>
 	<div class="notice <?php echo esc_attr( $class ); ?>"><p><?php echo esc_html( $messages[ $notice ] ); ?></p></div>
 	<?php
@@ -365,6 +327,9 @@ function render_cache_settings( ?array $state, string $default, bool $configured
 	$bypass = empty( $state['cache_query'] );
 	$active = WP_CACHE && $configured;
 	$config = $blocked ? '' : wp_cache_config_status();
+	$base   = $blocked ? null : cache_base_directory();
+	$fixed_base = defined( 'TADL_PAGE_CACHE_DIR' );
+	$needs_manual_config = 'manual' === $config && ( $fixed_base || null !== $base );
 	$label  = __( 'Enable page cache', 'tadl-page-cache' );
 	if ( $active ) {
 		$label = __( 'Save changes', 'tadl-page-cache' );
@@ -373,8 +338,12 @@ function render_cache_settings( ?array $state, string $default, bool $configured
 	}
 	?>
 	<?php if ( $blocked ) : ?>
-		<p><?php esc_html_e( 'Page caching is unavailable. Check TADL_PAGE_CACHE_DIR, the emergency bypass, and the active advanced-cache.php drop-in.', 'tadl-page-cache' ); ?></p>
-	<?php elseif ( 'manual' === $config ) : ?>
+		<p><?php esc_html_e( 'Page caching is unavailable. Check the emergency bypass and the active advanced-cache.php drop-in.', 'tadl-page-cache' ); ?></p>
+	<?php elseif ( null === $base && $fixed_base ) : ?>
+		<p><?php esc_html_e( 'The cache directory configured in wp-config.php is unavailable. Check the path and its permissions.', 'tadl-page-cache' ); ?></p>
+	<?php elseif ( null === $base ) : ?>
+		<p><?php esc_html_e( 'Automatic storage is unavailable on this host. Enter a private cache directory to continue.', 'tadl-page-cache' ); ?></p>
+	<?php elseif ( $needs_manual_config ) : ?>
 		<p><?php esc_html_e( 'Set WP_CACHE to true in wp-config.php before enabling the page cache. WordPress could not safely update the file automatically.', 'tadl-page-cache' ); ?></p>
 	<?php elseif ( 'editable' === $config ) : ?>
 		<p><?php esc_html_e( 'Enabling the page cache will add the missing WP_CACHE setting to wp-config.php.', 'tadl-page-cache' ); ?></p>
@@ -385,6 +354,24 @@ function render_cache_settings( ?array $state, string $default, bool $configured
 		<input type="hidden" name="action" value="tadl_page_cache">
 		<?php wp_nonce_field( 'tadl_page_cache' ); ?>
 		<table class="form-table" role="presentation">
+			<tr>
+				<th scope="row">
+					<?php if ( $fixed_base ) : ?>
+						<?php esc_html_e( 'Cache directory', 'tadl-page-cache' ); ?>
+					<?php else : ?>
+						<label for="tadl-page-cache-base"><?php esc_html_e( 'Cache directory', 'tadl-page-cache' ); ?></label>
+					<?php endif; ?>
+				</th>
+				<td>
+					<?php if ( $fixed_base ) : ?>
+						<?php if ( null !== $base ) : ?><code><?php echo esc_html( $base ); ?></code><?php endif; ?>
+						<p class="description"><?php esc_html_e( 'Set in wp-config.php.', 'tadl-page-cache' ); ?></p>
+					<?php else : ?>
+						<input type="text" name="cache_base" id="tadl-page-cache-base" class="regular-text code" maxlength="4096" placeholder="<?php esc_attr_e( 'Automatic', 'tadl-page-cache' ); ?>" aria-describedby="tadl-page-cache-base-help">
+						<p class="description" id="tadl-page-cache-base-help"><?php esc_html_e( 'Enter an existing writable path outside the web root, or leave it blank for automatic storage.', 'tadl-page-cache' ); ?></p>
+					<?php endif; ?>
+				</td>
+			</tr>
 			<tr>
 				<th scope="row" id="tadl-page-cache-coverage"><?php esc_html_e( 'Cache coverage', 'tadl-page-cache' ); ?></th>
 				<td>
@@ -427,7 +414,7 @@ function render_cache_settings( ?array $state, string $default, bool $configured
 			</tr>
 		</table>
 		<p class="submit">
-			<button class="button button-primary" name="operation" value="save" <?php disabled( $blocked || 'manual' === $config ); ?>><?php echo esc_html( $label ); ?></button>
+			<button class="button button-primary" name="operation" value="save" <?php disabled( $blocked || $needs_manual_config || ( $fixed_base && null === $base ) ); ?>><?php echo esc_html( $label ); ?></button>
 			<?php if ( $configured ) : ?>
 				<button class="button" name="operation" value="purge" formnovalidate><?php esc_html_e( 'Clear cache', 'tadl-page-cache' ); ?></button>
 				<button class="button" name="operation" value="disable" formnovalidate><?php esc_html_e( 'Disable page cache', 'tadl-page-cache' ); ?></button>
@@ -463,7 +450,8 @@ function handle_settings(): void {
 					$state['selected_paths'] = $state['paths'];
 					unset( $state['paths'] );
 				}
-				$notice = enable( $state, $failure ) ? 'saved' : $failure;
+				$requested_base = trim( posted_setting( 'cache_base' ) );
+				$notice = enable( $state, $failure, '' === $requested_base ? null : $requested_base ) ? 'saved' : $failure;
 			}
 			break;
 		case 'exclude':

@@ -57,7 +57,9 @@
 			paths.value = Array.from(selected).join('\n');
 			listedHeading.hidden = selectedList.hidden = selected.size === 0;
 			updateSettings();
-			addHomepage.disabled = selected.has(homepage);
+			if (addHomepage) {
+				addHomepage.disabled = selected.has(homepage);
+			}
 			for (const button of results.querySelectorAll('button')) {
 				updateResultButton(button);
 			}
@@ -194,7 +196,7 @@
 			}
 		});
 		picker.querySelector('[data-add-path]').addEventListener('click', addExactPath);
-		addHomepage.addEventListener('click', (event) => {
+		addHomepage?.addEventListener('click', (event) => {
 			if (addPath(homepage) && event.detail === 0) {
 				search.focus();
 			}
