@@ -297,6 +297,12 @@ function write_entry( array $request, array $headers, string $body ): string {
 		'bytes'      => strlen( $body ),
 		'headers'    => $headers,
 	);
+	if ( isset( $request['mailchimp_timestamp'] ) ) {
+		// Older readers cannot refresh this field, so make the entry unreadable to them.
+		unset( $metadata['headers'] );
+		$metadata['response_headers']    = $headers;
+		$metadata['mailchimp_timestamp'] = $request['mailchimp_timestamp'];
+	}
 	$keyed     = isset( $request['key'] );
 	if ( $keyed ) {
 		$metadata += array( 'key' => $request['key'], 'path' => $request['path'], 'has_query' => '' !== $request['query'] );

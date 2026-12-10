@@ -171,7 +171,7 @@ function cache_test_skip_reason( string $code, string $detail ): ?string {
 		'buffer'                 => __( 'Another component flushed or discarded part of the HTML during rendering.', 'tadl-page-cache' ),
 		'body_size'              => __( 'The HTML exceeded the maximum cache entry size.', 'tadl-page-cache' ),
 		'html'                   => __( 'The response body was not recognized as cacheable HTML.', 'tadl-page-cache' ),
-		'page_form'              => __( 'The page contains a form other than a standard GET search form.', 'tadl-page-cache' ),
+		'page_form'              => __( 'The page contains a form the cache cannot reuse, such as an unsupported POST form.', 'tadl-page-cache' ),
 		'page_token'             => __( 'The page contains a password input or a security token.', 'tadl-page-cache' ),
 		'php_session'            => __( 'PHP opened a session while rendering this page.', 'tadl-page-cache' ),
 		'php_error'              => __( 'A fatal PHP error interrupted rendering.', 'tadl-page-cache' ),

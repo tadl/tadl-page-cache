@@ -2,7 +2,7 @@
 /**
  * Plugin Name:       TADL Page Cache
  * Description:       Serve public pages from a bounded disk cache.
- * Version:           0.6.0
+ * Version:           0.6.1
  * Requires at least: 6.5
  * Requires PHP:      7.4
  * Requires Plugins:  tadl-site-versions
@@ -90,7 +90,7 @@ add_action( 'updated_option', static function ( $option ): void {
 	if ( in_array( $option, array( 'home', 'siteurl' ), true ) ) {
 		\TADL\PageCache\disable();
 	} elseif ( in_array( $option, array(
-		'active_plugins', 'blogname', 'blogdescription', 'blog_public', 'show_on_front', 'page_on_front', 'page_for_posts',
+		'active_plugins', 'blogname', 'blogdescription', 'blog_public', 'show_on_front', 'page_on_front', 'page_for_posts', 'mailchimp_top_bar',
 		'permalink_structure', 'posts_per_page', 'timezone_string', 'gmt_offset', 'date_format', 'time_format', 'sidebars_widgets',
 	), true ) || 0 === strpos( $option, 'theme_mods_' ) || 0 === strpos( $option, 'widget_' ) ) {
 		\TADL\PageCache\purge();

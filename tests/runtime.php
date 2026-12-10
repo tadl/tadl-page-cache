@@ -147,10 +147,8 @@ try {
 	check( null === replayable_headers( array_merge( $calendar_headers, array( 'X-Example-Unsafe: synthetic-test-value' ) ), true, false, $reason ), 'Unexpected headers must bypass the cache.' );
 	check( array( 'code' => 'response_header', 'detail' => 'x-example-unsafe' ) === $reason, 'Report an unexpected header by name only.' );
 	check( $public_headers === replayable_headers( array_merge( $public_headers, array( 'Content-Encoding: gzip' ) ), true, true ), 'PHP compression must not prevent storing decoded HTML.' );
-	check( eligible_html( '<!DOCTYPE html><form role="search" method="get" action="/"></form>' ), 'Ordinary GET site search is allowed.' );
 	check( eligible_html( '<!DOCTYPE html><style>input[type=password]{font:inherit}</style><p>Public page</p>' ), 'Theme CSS for password inputs must not block public pages.' );
-	check( ! eligible_html( '<!DOCTYPE html><input name="secret" type=password>' ), 'Password input markup must bypass caching.' );
-	check( ! eligible_html( '<!DOCTYPE html><form method="post" action="/"></form>', $reason ) && 'page_form' === $reason['code'], 'Report that a POST form prevents caching.' );
+	check( ! eligible_html( '<!DOCTYPE html><form method="get"></form>', $reason ) && 'page_form' === $reason['code'], 'Skip forms if the WordPress HTML API is unavailable.' );
 	check( ! eligible_html( '<!DOCTYPE html><script>window.value={"nonce":"example"};</script>', $reason ) && array( 'code' => 'page_token' ) === $reason, 'Report that a security token is present without retaining its value.' );
 	check( ! eligible_html( '{"value":"json"}' ), 'Non-HTML bodies must bypass caching.' );
 
@@ -188,6 +186,21 @@ try {
 	check( 'stored' === write_entry( $request, $html, $body ), 'A successful write should report that the page was stored.' );
 	$original = file_get_contents( $file );
 	check( false !== strpos( $original, $body ), 'Rendered HTML should be stored as data.' );
+	$timestamp    = (string) ( time() - 30 );
+	$form_body    = $body . '<p>' . $timestamp . '</p><input name="_mctb_timestamp" value="' . $timestamp . '">';
+	$form_offset  = strrpos( $form_body, $timestamp );
+	$form_request = $request + array( 'mailchimp_timestamp' => $form_offset );
+	check( 'stored' === write_entry( $form_request, $html, $form_body ), 'Store the position of the verified Mailchimp timestamp.' );
+	$raw_metadata = json_decode( strtok( file_get_contents( $file ), "\n" ), true );
+	check( ! isset( $raw_metadata['headers'] ), 'An older runtime must skip entries requiring a timestamp refresh.' );
+	check( $form_offset === stored_entry_metadata( $file )['mailchimp_timestamp'], 'The timestamp offset must survive disk storage.' );
+	$before = time();
+	$served = cached_body( $request );
+	$fresh  = (int) substr( $served ?? '', $form_offset, 10 );
+	check( $fresh >= $before && $fresh <= time() && substr_replace( $served, $timestamp, $form_offset, 10 ) === $form_body,
+		'The hit must refresh only the timestamp field.' );
+	check( 'stored' === write_entry( $request + array( 'mailchimp_timestamp' => strlen( $form_body ) ), $html, $form_body ) &&
+		null === cached_body( $request ), 'An entry with an invalid offset must be skipped.' );
 	check( purge(), 'Purging should rotate the cache generation.' );
 	check( read_state( $directory )['generation'] !== $request['generation'], 'The old entry must be invalidated.' );
 	$updated = request_to_cache();

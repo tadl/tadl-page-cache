@@ -6,6 +6,7 @@ require_once __DIR__ . '/store.php';
 require_once __DIR__ . '/cache-policy.php';
 require_once __DIR__ . '/entry-metadata.php';
 require_once __DIR__ . '/events-calendar.php';
+require_once __DIR__ . '/forms.php';
 require_once __DIR__ . '/probe.php';
 
 /** Return a cacheable request only when its path and origin match the saved settings. */
@@ -221,6 +222,17 @@ function serve_slot( array $request, int $slot ): bool {
 		if ( null === $headers ) {
 			return false;
 		}
+		$body = null;
+		if ( isset( $metadata['mailchimp_timestamp'] ) ) {
+			$body   = stream_get_contents( $stream, $metadata['bytes'] );
+			$offset = $metadata['mailchimp_timestamp'];
+			if ( false === $body || strlen( $body ) !== $metadata['bytes'] ||
+				1 !== preg_match( '/\A[0-9]{10}\z/', substr( $body, $offset, 10 ) ) ) {
+				return false;
+			}
+			// Mailchimp measures a minimum delay from the time this form was served.
+			$body = substr_replace( $body, (string) time(), $offset, 10 );
+		}
 		$emitted = array();
 		foreach ( $headers as $header ) {
 			$name = strtolower( strtok( $header, ':' ) );
@@ -229,16 +241,21 @@ function serve_slot( array $request, int $slot ): bool {
 		}
 		header( 'Cache-Control: no-cache' );
 		header( 'X-TADL-Page-Cache: HIT' );
-		fpassthru( $stream );
+		if ( null === $body ) {
+			fpassthru( $stream );
+		} else {
+			echo $body;
+		}
 		return true;
 	} finally {
 		fclose( $stream );
 	}
 }
 
-function eligible_html( string $body, ?array &$reason = null, ?int &$expires_by = null ): bool {
-	$reason     = null;
-	$expires_by = null;
+function eligible_html( string $body, ?array &$reason = null, ?int &$expires_by = null, ?int &$timestamp_offset = null ): bool {
+	$reason           = null;
+	$expires_by       = null;
+	$timestamp_offset = null;
 	if ( 1 !== preg_match( '/\A\s*<!doctype\s+html\b/i', $body ) ) {
 		$reason = array( 'code' => 'html' );
 		return false;
@@ -252,21 +269,10 @@ function eligible_html( string $body, ?array &$reason = null, ?int &$expires_by 
 		}
 		$reason = null;
 	}
-	if ( preg_match( '~<input\b[^<>]*\stype\s*=\s*(?:"password"|\'password\'|password(?=[\s/>]))~i', $body ) ) {
-		$reason = array( 'code' => 'page_token' );
+	$form_bypass = form_bypass_reason( $body, $timestamp_offset );
+	if ( null !== $form_bypass ) {
+		$reason = array( 'code' => $form_bypass );
 		return false;
-	}
-	// A plain site search is safe. Other forms can embed state or require a fresh token.
-	if ( false === preg_match_all( '/<form\b[^>]*>/i', $body, $forms ) ) {
-		$reason = array( 'code' => 'page_form' );
-		return false;
-	}
-	foreach ( $forms[0] as $form ) {
-		if ( ! preg_match( '/\srole\s*=\s*(?:"search"|\'search\'|search(?=[\s>]))/i', $form ) ||
-			! preg_match( '/\smethod\s*=\s*(?:"get"|\'get\'|get(?=[\s>]))/i', $form ) ) {
-			$reason = array( 'code' => 'page_form' );
-			return false;
-		}
 	}
 	return true;
 }
@@ -308,8 +314,11 @@ function store_rendered_page( array $request, string $body, bool $php_compresses
 	if ( in_array( $error['type'] ?? 0, array( E_ERROR, E_PARSE, E_CORE_ERROR, E_COMPILE_ERROR, E_USER_ERROR ), true ) ) {
 		return array( 'code' => 'php_error' );
 	}
-	if ( ! eligible_html( $body, $reason, $expires_by ) ) {
+	if ( ! eligible_html( $body, $reason, $expires_by, $timestamp_offset ) ) {
 		return $reason;
+	}
+	if ( null !== $timestamp_offset ) {
+		$request['mailchimp_timestamp'] = $timestamp_offset;
 	}
 	if ( null !== $expires_by ) {
 		$request['ttl'] = min( $request['ttl'], $expires_by - time() );
