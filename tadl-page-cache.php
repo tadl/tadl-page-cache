@@ -2,7 +2,7 @@
 /**
  * Plugin Name:       TADL Page Cache
  * Description:       Serve public pages from a bounded disk cache.
- * Version:           0.6.1
+ * Version:           0.6.2
  * Requires at least: 6.5
  * Requires PHP:      7.4
  * Requires Plugins:  tadl-site-versions
@@ -52,10 +52,11 @@ add_action( 'deleted_post', static function ( $post_id, $post ): void {
 }, 10, 2 );
 foreach ( array( 'added_post_meta', 'updated_post_meta', 'deleted_post_meta' ) as $action ) {
 	add_action( $action, static function ( $meta_id, $post_id, $key ): void {
-		// Avada writes view counts while rendering public pages.
+		// Avada and PDF Embed counters change independently of the public markup.
 		$ignored_keys = array(
 			'_edit_lock', '_edit_last',
 			'avada_post_views_count', 'avada_today_post_views_count', 'avada_post_views_count_today_date',
+			'_wp_pdf_embed_views', '_wp_pdf_embed_downloads',
 		);
 		if ( ! in_array( $key, $ignored_keys, true ) && 'publish' === get_post_status( $post_id ) ) {
 			\TADL\PageCache\purge();
@@ -84,6 +85,13 @@ add_action( 'transition_comment_status', static function ( $new_status, $old_sta
 
 foreach ( array( 'created_term', 'edited_term', 'delete_term', 'set_object_terms', 'wp_update_nav_menu', 'switch_theme', 'upgrader_process_complete', 'tadl_page_cache_purge' ) as $action ) {
 	add_action( $action, '\TADL\PageCache\purge', 10, 0 );
+}
+
+// These public display options can also be added for the first time or reset.
+foreach ( array( 'tadl_search_mode', 'tadl_navigation_mode', 'tadl_section_visibility', 'wp_newsletter_feed_url' ) as $option ) {
+	foreach ( array( 'add_option_', 'update_option_', 'delete_option_' ) as $prefix ) {
+		add_action( $prefix . $option, '\TADL\PageCache\purge', 10, 0 );
+	}
 }
 
 add_action( 'updated_option', static function ( $option ): void {

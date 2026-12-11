@@ -44,6 +44,8 @@ WordPress Site Health recognizes `X-TADL-Page-Cache: HIT` on its homepage checks
 
 ## Freshness and rollback
 
+Changing the TADL theme search, navigation or section visibility settings or the Newsletter Feed URL clears the page cache. PDF Embed view and download counts leave cached pages in place.
+
 Publishing, editing public content, and changing common display settings clears cached pages. External feeds and time-based displays refresh as their cached pages expire. Administrators can select **Clear Page Cache** in the toolbar or **Clear cache** under **Settings → TADL Page Cache** after an urgent correction. Use **Disable page cache** or deactivate the plugin to remove its drop-in and clear its stored pages.
 
 If the dashboard is unavailable, add `define( 'TADL_PAGE_CACHE_DISABLED', true );` in `wp-config.php` above `wp-settings.php` to bypass the cache immediately. Clear the cache before removing that line.

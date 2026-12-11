@@ -8,6 +8,8 @@ Run `php tests/runtime.php`, `php tests/storage.php`, `php tests/contents.php`, 
 
 Run `php tests/forms.php /path/to/wordpress` to check form handling with the WordPress HTML API.
 
+Run `TADL_CACHE_INTEGRATION=1 php tests/invalidation.php /path/to/wordpress` against a fresh disposable local installation with Page Cache and Site Stats active. This creates synthetic posts, writes cache entries, changes display and tracking options and checks both warm pages after each change. Discard the fixture afterward.
+
 The installed `advanced-cache.php` is a stable loader. Keep it compatible across upgrades and put runtime changes in `includes/runtime.php` and `includes/store.php`. The plugin compares the loader byte for byte before managing its installed copy. Keep package paths, version fields, and the changelog in sync. See the [TADL WordPress development guide](https://github.com/tadl/TADLWordpress/blob/main/AGENTS.md).
 
 ## Invalidation

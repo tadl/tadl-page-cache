@@ -2,7 +2,7 @@
 Requires at least: 6.5
 Requires PHP: 7.4
 Tested up to: 7.2
-Stable tag: 0.6.1
+Stable tag: 0.6.2
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -13,6 +13,10 @@ Serve public pages from a bounded disk cache.
 For setup and instructions, visit https://wordpress.tools.tadl.org/plugins/tadl-page-cache.
 
 == Changelog ==
+
+= 0.6.2 =
+* Keep cached pages warm when PDF Embed records views and downloads.
+* Clear cached pages when the TADL theme display settings or Newsletter Feed URL change.
 
 = 0.6.1 =
 * Cache public GET forms without requiring a search landmark.
