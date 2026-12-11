@@ -17,6 +17,7 @@ For setup and instructions, visit https://wordpress.tools.tadl.org/plugins/tadl-
 = 0.6.2 =
 * Keep cached pages warm when PDF Embed records views and downloads.
 * Clear cached pages when the TADL theme display settings or Newsletter Feed URL change.
+* Share catalog update checks and verify downloaded ZIPs against the published SHA-256 checksum.
 
 = 0.6.1 =
 * Cache public GET forms without requiring a search landmark.
