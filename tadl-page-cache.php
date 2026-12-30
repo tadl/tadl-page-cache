@@ -2,7 +2,7 @@
 /**
  * Plugin Name:       TADL Page Cache
  * Description:       Serve public pages from a bounded disk cache.
- * Version:           0.6.2
+ * Version:           0.6.3
  * Requires at least: 6.5
  * Requires PHP:      7.4
  * Requires Plugins:  tadl-site-versions
@@ -83,7 +83,11 @@ add_action( 'transition_comment_status', static function ( $new_status, $old_sta
 	}
 }, 10, 2 );
 
-foreach ( array( 'created_term', 'edited_term', 'delete_term', 'set_object_terms', 'wp_update_nav_menu', 'switch_theme', 'upgrader_process_complete', 'tadl_page_cache_purge' ) as $action ) {
+// Attachment edits and direct term removals can bypass wp_after_insert_post and set_object_terms.
+foreach ( array(
+	'attachment_updated', 'created_term', 'edited_term', 'delete_term', 'set_object_terms', 'deleted_term_relationships',
+	'wp_update_nav_menu', 'switch_theme', 'upgrader_process_complete', 'tadl_page_cache_purge',
+) as $action ) {
 	add_action( $action, '\TADL\PageCache\purge', 10, 0 );
 }
 

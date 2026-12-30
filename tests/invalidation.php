@@ -63,6 +63,17 @@ namespace {
 	update_post_meta( $pdf, '_wp_attachment_image_alt', 'Example' );
 	pages( false, false );
 	pages( true );
+	verify_result( $pdf === wp_update_post( array( 'ID' => $pdf, 'post_title' => 'New document title' ), true ), 'Update the attachment title.' );
+	pages( false, false );
+	$tag = wp_insert_term( 'Example topic', 'post_tag' );
+	verify_result( ! is_wp_error( $tag ), 'Create a topic.' );
+	$tag_id = (int) $tag['term_id'];
+	wp_set_object_terms( $post, $tag_id, 'post_tag' );
+	verify_result( has_term( $tag_id, 'post_tag', $post ), 'Assign the topic.' );
+	pages( true );
+	verify_result( true === wp_remove_object_terms( $post, $tag_id, 'post_tag' ), 'Remove a topic directly.' );
+	pages( false, false );
+	pages( true );
 	wp_update_post( array( 'ID' => $post, 'post_title' => 'Updated' ) );
 	pages( false, false );
 	foreach ( array( 'tadl_search_mode', 'tadl_navigation_mode', 'tadl_section_visibility', 'wp_newsletter_feed_url' ) as $option ) {
